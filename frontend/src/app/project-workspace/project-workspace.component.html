@@ -63,6 +63,7 @@
         >
       }
       <app-mission-authority
+        #missionAuthority
         [projectId]="project.id"
         [membershipRevision]="project.membership_revision"
       />
@@ -186,6 +187,7 @@
         >
           <button type="button" (click)="closePanel()">Close training panel</button>
           <app-training-launch
+            (inspectMission)="missionAuthority.inspectSaved($event)"
             [fileId]="trainingDataset.id"
             [datasetName]="trainingDataset.original_name || trainingDataset.name"
             [projectId]="project.id"

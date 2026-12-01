@@ -18,7 +18,7 @@ from access_control import projects
 from access_control.authority import actor_snapshot
 from deployment.reviews import digest, lock_authority
 from deployment.scoring_receipts import require_digest
-from execution_jobs import csv_scoring
+from execution_jobs import csv_scoring, mission_execution
 from execution_jobs.models import NativeJob
 from modeling import native_training_replay as replay
 from modeling.models import HoldoutAccess
@@ -114,29 +114,51 @@ def preview(actor, file_id, options):
 def submit(actor, file_id, data):
     from execution_jobs import service
 
-    service.scope(actor, file_id)
-    if set(data) != OPTIONS | {"request_id", "kind", "input_sha256", "training_sha256"}:
+    admitted_scope = service.scope(actor, file_id)
+    if admitted_scope["role"] != "developer":
+        raise projects.ProjectDenied("job_submit_role_required")
+    governed = "mission_authority" in data
+    fields = OPTIONS | {"request_id", "kind", "input_sha256", "training_sha256"}
+    if set(data) != (fields | {"mission_authority"} if governed else fields):
         raise ValueError("Supply exactly the reviewed native training/search fields.")
     identifier = uuid.UUID(str(data["request_id"]))
     input_sha, plan_sha = require_digest(data["input_sha256"]), require_digest(data["training_sha256"])
     request_sha = digest({"actor_id": actor.pk, "file_id": file_id, "request": data})
-    with service.locked():
-        current = lock_authority(actor, file_id, None)
-        if current["role"] != "developer":
-            raise projects.ProjectDenied("job_submit_role_required")
+    reference = mission_execution.grant_ref(data["mission_authority"]) if governed else None
+    with service.locked(write=True):
         previous = NativeJob.objects.filter(pk=identifier).first()
         if previous:
+            current = lock_authority(actor, file_id, None)
+            if current["role"] != "developer":
+                raise projects.ProjectDenied("job_submit_role_required")
             if previous.request_sha256 != request_sha:
                 raise service.JobConflict("job_request_reused")
             scopes = service.read_authority(actor, previous)
             for authority in scopes:
                 projects.recheck(authority)
             return service.authorized_receipt(previous, scopes, replayed=True)
+        mission_execution.lock_policy(file_id)
+        grant = None
+        if reference is not None:
+            grant = mission_execution.read_grant(reference, actor.pk, admitted_scope["project_id"],
+                                                 file_id, identifier, lock=True)
+            if grant["dataset_sha256"] != input_sha or grant["training_sha256"] != plan_sha:
+                raise service.JobConflict("mission_plan_changed")
+        else:
+            mission_execution.require_unbound_manual_plan(admitted_scope["project_id"], file_id, plan_sha)
+        current = lock_authority(actor, file_id, None)
+        if current != admitted_scope or current["role"] != "developer":
+            raise projects.ProjectDenied("job_submit_role_required")
         if NativeJob.objects.filter(state__in=service.ACTIVE | {"queued"}).count() >= service.LIMITS["max_pending"]:
             raise service.JobConflict("job_queue_full")
         plan, _ = prepare(actor.pk, file_id, {key: data[key] for key in OPTIONS})
         if plan["source"]["sha256"] != input_sha or digest(plan) != plan_sha:
             raise service.JobConflict("job_training_input_or_plan_changed")
+        binding = None
+        if grant:
+            mission_execution.verify_plan(grant, plan, plan_sha)
+            binding = mission_execution.reserve(grant, current["project_id"])
+            mission_execution.check_clock(grant)
         job = NativeJob.objects.create(
             id=identifier,
             actor=actor,
@@ -147,6 +169,7 @@ def submit(actor, file_id, data):
             specification={
                 "schema_version": 1,
                 "kind": KIND,
+                **({"mission_authority": binding} if binding else {}),
                 "training": plan,
                 "training_sha256": plan_sha,
                 "runtime": plan["profile"]["runtime"],
@@ -157,7 +180,12 @@ def submit(actor, file_id, data):
         )
         projects.recheck(current)
         service.record(job, "submitted", actor=actor, update_fields=["revision"])
-        return service.authorized_receipt(job, [current])
+        if binding:
+            service.record(job, mission_execution.RESERVATION, actor=actor, detail=binding, update_fields=["revision"])
+        receipt = service.authorized_receipt(job, [current])
+        if grant:
+            mission_execution.check_clock(grant)
+        return receipt
 
 
 def train(job, check):

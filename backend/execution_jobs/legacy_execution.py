@@ -453,7 +453,7 @@ def preview(actor, file_id, operation, options):
 
 
 def submit(actor, file_id, data):
-    from execution_jobs import service
+    from execution_jobs import mission_execution, service
 
     if set(data) != {"kind", "operation", "options", "plan_sha256", "inputs_sha256", "request_id"}:
         raise ValueError("Supply exactly the reviewed legacy execution fields.")
@@ -462,6 +462,7 @@ def submit(actor, file_id, data):
     inputs_pin = require_digest(data["inputs_sha256"])
     request_sha = digest({"actor_id": actor.pk, "file_id": file_id, "request": data})
     with service.locked(write=True):
+        mission_execution.lock_policy(file_id)
         authority = lock_authority(actor, file_id, None)
         if authority["role"] != "developer":
             raise projects.ProjectDenied("job_submit_role_required")
@@ -470,6 +471,9 @@ def submit(actor, file_id, data):
             if previous.request_sha256 != request_sha:
                 conflict("request_reused")
             return service.authorized_receipt(previous, service.read_authority(actor, previous), replayed=True)
+        mission_execution.require_unbound_manual_plan(
+            authority["project_id"], file_id, actions=mission_execution.legacy_actions(data["operation"]),
+        )
         if NativeJob.objects.filter(state__in=service.ACTIVE | {"queued"}).count() >= service.LIMITS["max_pending"]:
             raise service.JobConflict("job_queue_full")
         plan, files = prepare(actor, file_id, data["operation"], data["options"])

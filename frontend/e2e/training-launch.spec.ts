@@ -288,6 +288,9 @@ test('a developer records a one-action mission before training and a reviewer ca
   });
   await open(page, 'Training binary.csv');
   await fill(page);
+  await page
+    .getByLabel('Business objective', { exact: true })
+    .fill('Inspect a one-action synthetic training mission');
   const { receipt: training } = await preview(page);
   const panel = page.getByRole('region', { name: 'Training mission contract' });
   await panel.getByRole('button', { name: 'Prepare mission contract' }).click();
@@ -337,3 +340,172 @@ test('a developer records a one-action mission before training and a reviewer ca
     await reviewerContext.close();
   }
 });
+
+for (const type of ['exact', 'bounded', 'standing'] as const) {
+  test(`mission ${type} authority requires independent review before training`, async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    await signIn(page);
+    await open(page, 'Training binary.csv');
+    await fill(page);
+    await page
+      .getByLabel('Business objective', { exact: true })
+      .fill('Review synthetic training under a ' + type + ' mission grant');
+    const { receipt: previewReceipt, options } = await preview(page);
+    const form = page.getByRole('region', { name: 'Training mission contract' });
+    await form.getByRole('button', { name: 'Prepare mission contract' }).click();
+    if (type === 'standing') await form.getByLabel('Training oversight').selectOption('hotl');
+    if (type !== 'exact') await form.getByLabel('Maximum training actions').fill('2');
+    const recorded = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/mission-contracts/'),
+    );
+    await form.getByRole('button', { name: 'Save training mission contract' }).click();
+    const missionResponse = await recorded;
+    expect(missionResponse.status()).toBe(201);
+    const mission = await missionResponse.json();
+    expect(mission.document.training_sha256).toBe(previewReceipt.training_sha256);
+    expect(mission.data_binding.training_options).toEqual(options);
+    await expect(
+      page.getByRole('button', { name: 'Queue reviewed training search' }),
+    ).toBeDisabled();
+    await form.getByRole('button', { name: 'Open this mission’s authority' }).click();
+    await expect(page.getByRole('button', { name: 'Close mission authority' })).toBeFocused();
+
+    async function inspect(as: Page) {
+      await as.getByRole('button', { name: 'Inspect mission authority' }).click();
+      await as.getByLabel('Policy or saved mission').selectOption(mission.version_id);
+      return as.getByRole('region', { name: 'Training execution authority' });
+    }
+    const nextDecision = (as: Page, operation: string) =>
+      as.waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          r.url().endsWith('/grants/') &&
+          r.request().postDataJSON().operation === operation,
+      );
+
+    const maker = page.getByRole('region', { name: 'Training execution authority' });
+    await maker.getByText('Propose training authority', { exact: true }).click();
+    if (type === 'bounded') await maker.getByLabel('Authority requested').selectOption('bounded');
+    if (type !== 'exact') await maker.getByLabel('Maximum uses').fill('2');
+    const requested = nextDecision(page, 'propose');
+    await maker.getByRole('button', { name: 'Request independent approval' }).press('Enter');
+    const proposalResponse = await requested;
+    expect(proposalResponse.ok()).toBe(true);
+    const proposal = await proposalResponse.json();
+    expect(proposal).toMatchObject({ grant_type: type, status: 'pending', can_approve: false });
+    await expect(
+      maker.getByRole('heading', { name: /Awaiting independent approval/ }),
+    ).toBeVisible();
+    await expect(maker.getByRole('button', { name: /Queue training under/ })).toHaveCount(0);
+
+    const context = await browser.newContext({ baseURL });
+    try {
+      const reviewer = await context.newPage();
+      await signIn(reviewer, '-training-reviewer');
+      const oversight = await inspect(reviewer);
+      await oversight.getByLabel('Proposal or grant').selectOption(proposal.grant_id);
+      await oversight.getByText('Grant evidence and bindings').click();
+      await expect(oversight).toContainText(mission.receipt_sha256);
+      await expect(oversight).toContainText(proposal.receipt_sha256);
+      const approve = oversight.getByRole('button', {
+        name:
+          type === 'standing' ? 'Issue supervised standing grant' : 'Approve training authority',
+      });
+      await expect(approve).toBeDisabled();
+      await oversight.getByLabel('I have reviewed this mission').check();
+      await expect(approve).toBeEnabled();
+      const approval = nextDecision(reviewer, 'approve');
+      await approve.press('Enter');
+      const approvalResponse = await approval;
+      expect(approvalResponse.status(), (await approvalResponse.json()).error_code).toBe(201);
+      expect(approvalResponse.request().postDataJSON().expected_receipt_sha256).toBe(
+        proposal.receipt_sha256,
+      );
+      const grant = await approvalResponse.json();
+      expect(grant.approved_by_actor_id).not.toEqual(grant.issued_to_actor_id);
+      expect(grant.grant_sha256).toBe(grant.receipt_sha256);
+      await expect(oversight.getByRole('button', { name: /Queue training under/ })).toHaveCount(0);
+      if (type === 'standing') {
+        await expect(
+          oversight.getByRole('button', { name: 'Record supervisor check-in' }),
+        ).toBeEnabled();
+        const renewed = nextDecision(reviewer, 'check_in');
+        await oversight.getByRole('button', { name: 'Record supervisor check-in' }).press('Enter');
+        const checkInResponse = await renewed;
+        expect(checkInResponse.ok()).toBe(true);
+        const checkIn = await checkInResponse.json();
+        expect(checkIn.receipt_sha256).not.toBe(grant.receipt_sha256);
+        expect(checkIn.grant_sha256).toBe(grant.grant_sha256);
+      }
+      async function refreshMaker() {
+        await page.bringToFront();
+        const [current] = await Promise.all([
+          page.waitForResponse(
+            (r) => r.request().method() === 'GET' && r.url().endsWith('/grants/'),
+          ),
+          maker.getByRole('button', { name: 'Refresh grant status' }).click(),
+        ]);
+        expect(current.ok()).toBe(true);
+        await expect(maker.getByRole('button', { name: 'Refresh grant status' })).toBeEnabled();
+      }
+      await refreshMaker();
+      async function queueAndVerify() {
+        const launch = maker.getByRole('button', { name: 'Queue training under this grant' });
+        await expect(launch).toBeEnabled();
+        const queued = page.waitForResponse(
+          (r) => r.request().method() === 'POST' && /\/jobs\/datasets\/\d+\/\?/.test(r.url()),
+        );
+        await launch.click();
+        const admitted = await queued;
+        const job = await admitted.json();
+        expect(admitted.status(), job.error_code).toBe(202);
+        expect(admitted.request().postDataJSON()).toMatchObject({
+          ...options,
+          request_id: type === 'exact' ? grant.exact_job_id : job.id,
+          mission_authority: { grant_id: grant.grant_id, grant_sha256: grant.grant_sha256 },
+        });
+        await expect
+          .poll(
+            async () => {
+              const receipt = await (
+                await page.request.get(API_BASE_URL + `jobs/${job.id}/`)
+              ).json();
+              return [receipt.state, receipt.reason_code].filter(Boolean).join(' ');
+            },
+            { timeout: 30000 },
+          )
+          .toBe('succeeded');
+        await refreshMaker();
+        const history = maker.getByRole('table', { name: 'Training jobs under this grant' });
+        await expect(history.getByRole('row', { name: new RegExp(job.id) })).toContainText(
+          'succeeded',
+        );
+        return job.id;
+      }
+      const firstJob = await queueAndVerify();
+      if (type === 'bounded') expect(await queueAndVerify()).not.toBe(firstJob);
+      if (type === 'standing') {
+        await expect(
+          maker.getByRole('button', { name: 'Queue training under this grant' }),
+        ).toBeEnabled();
+        await expect(
+          oversight.getByRole('button', { name: 'Revoke training authority' }),
+        ).toBeEnabled();
+        await reviewer.bringToFront();
+        const revoked = nextDecision(reviewer, 'revoke');
+        await oversight.getByRole('button', { name: 'Revoke training authority' }).press('Enter');
+        expect((await revoked).ok()).toBe(true);
+        await refreshMaker();
+        await expect(maker.getByRole('heading', { name: /Revoked/ })).toBeVisible();
+      }
+      await expect(
+        maker.getByRole('button', { name: 'Queue training under this grant' }),
+      ).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+}

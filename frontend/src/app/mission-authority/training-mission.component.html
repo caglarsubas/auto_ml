@@ -2,14 +2,31 @@
   <h4 id="training-mission-heading">Training mission contract</h4>
   @if (savedId) {
     <p role="status">
-      Mission contract saved. Find version <code>{{ savedId }}</code> under Inspect mission
-      authority in the project workspace.
+      Saved mission <code>{{ savedId }}</code
+      >. Request a grant for this plan before queuing training.
     </p>
+    <button type="button" (click)="inspectMission.emit(savedId)">
+      Open this mission’s authority
+    </button>
   } @else if (project) {
-    <p>
-      This contract covers one modeling action on the previewed development data, with one job and
-      human approval before training.
-    </p>
+    <p>Bind the previewed data and training plan to a mission with one concurrent job slot.</p>
+    <label for="mission-oversight">Training oversight</label>
+    <select id="mission-oversight" [(ngModel)]="mode" [disabled]="busy || !!pending">
+      <option value="hitl">Independent approval for an action or a bounded plan</option>
+      @if (standingAvailable) {
+        <option value="hotl">Standing grant with active supervision</option>
+      }
+    </select>
+    <label for="mission-actions">Maximum training actions</label>
+    <input
+      type="number"
+      id="mission-actions"
+      min="1"
+      step="1"
+      [max]="project.limits.max_actions"
+      [(ngModel)]="actions"
+      [disabled]="busy || !!pending"
+    />
     <label for="mission-runtime">Mission runtime limit (seconds)</label>
     <input
       type="number"

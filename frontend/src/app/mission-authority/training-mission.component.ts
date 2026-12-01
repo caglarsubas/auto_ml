@@ -5,6 +5,8 @@ import {
   Component,
   inject,
   Input,
+  Output,
+  EventEmitter,
   OnChanges,
   OnDestroy,
 } from '@angular/core';
@@ -30,9 +32,15 @@ export class TrainingMissionComponent implements OnChanges, OnDestroy {
   @Input({ required: true }) trainingSha!: string;
   @Input({ required: true }) previewSeconds!: number;
 
+  @Output() savedMission = new EventEmitter<string>();
+  @Output() inspectMission = new EventEmitter<string>();
+
   project?: AuthorityVersion;
   installation?: AuthorityVersion;
   seconds: number | null = null;
+  actions: number | null = 1;
+  mode: 'hitl' | 'hotl' = 'hitl';
+  standingAvailable = false;
   busy = false;
   error = '';
   savedId = '';
@@ -50,6 +58,9 @@ export class TrainingMissionComponent implements OnChanges, OnDestroy {
     this.busy = false;
     this.error = this.savedId = '';
     this.seconds = null;
+    this.actions = 1;
+    this.mode = 'hitl';
+    this.standingAvailable = false;
   }
 
   ngOnDestroy(): void {
@@ -62,7 +73,12 @@ export class TrainingMissionComponent implements OnChanges, OnDestroy {
       Number.isInteger(this.seconds) &&
       this.seconds >= 1 &&
       !!this.project &&
-      this.seconds <= this.project.limits.max_runtime_seconds
+      this.seconds <= this.project.limits.max_runtime_seconds &&
+      Number.isInteger(this.actions) &&
+      this.actions !== null &&
+      this.actions >= 1 &&
+      this.actions <= this.project.limits.max_actions &&
+      (this.mode === 'hitl' || (this.mode === 'hotl' && this.standingAvailable))
     );
   }
 
@@ -86,6 +102,8 @@ export class TrainingMissionComponent implements OnChanges, OnDestroy {
           this.error =
             'The current project policy does not permit a new training mission. Ask the project administrator to review its rules.';
         } else {
+          this.standingAvailable = train.mode === 'hotl';
+          this.mode = 'hitl';
           this.project = list.project_policy;
           this.installation = list.installation_policy;
           this.seconds = Math.min(this.project.limits.max_runtime_seconds, this.previewSeconds);
@@ -121,8 +139,12 @@ export class TrainingMissionComponent implements OnChanges, OnDestroy {
         dataset_sha256: this.datasetSha,
         training_sha256: this.trainingSha,
         prediction_contract_sha256: this.predictionSha,
-        actions: [{ stage: 'modeling', action: 'train', mode: 'hitl' }],
-        limits: { max_actions: 1, max_parallel_jobs: 1, max_runtime_seconds: this.seconds },
+        actions: [{ stage: 'modeling', action: 'train', mode: this.mode }],
+        limits: {
+          max_actions: this.actions,
+          max_parallel_jobs: 1,
+          max_runtime_seconds: this.seconds,
+        },
       },
     };
     this.pending = request;
@@ -131,6 +153,7 @@ export class TrainingMissionComponent implements OnChanges, OnDestroy {
     this.request = this.http.post<{ version_id: string }>(this.url, request).subscribe({
       next: (receipt) => {
         this.savedId = receipt.version_id;
+        this.savedMission.emit(this.savedId);
         this.pending = undefined;
         this.busy = false;
         this.changeDetector.markForCheck();

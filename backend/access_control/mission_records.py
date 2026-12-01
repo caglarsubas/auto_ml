@@ -45,13 +45,19 @@ def _expected(value):
     return value
 
 
+def _receipt_stream(receipt, project_id):
+    if receipt["kind"] == "mission_grant":
+        return "grant:" + str(receipt["grant_id"])
+    return _stream(receipt["kind"], project_id)
+
+
 def _read(row):
     receipt = row.receipt
     event = row.event
     if (not isinstance(receipt, dict) or contracts.contract_digest(receipt) != row.receipt_sha256
             or str(event.pk) != receipt.get("version_id") or row.sequence != receipt.get("sequence")
             or event.outcome != "completed" or event.operation != receipt.get("kind")
-            or row.stream != _stream(event.operation, event.project_id)
+            or row.stream != _receipt_stream(receipt, event.project_id)
             or not isinstance(event.resource, dict) or event.resource.get("receipt_sha256") != row.receipt_sha256):
         raise ContractConflict("Contract evidence failed its integrity check.")
     return {**receipt, "receipt_sha256": row.receipt_sha256}
@@ -185,7 +191,7 @@ def _append(identifier, request_sha, envelope, prior, *, project_id=None, actor=
         # Existing retention controls preserve source inputs once there is linked evidence.
         event.resource["file_id"] = receipt["dataset_id"]
     event.save(force_insert=True)
-    MissionContractVersion.objects.create(event=event, stream=_stream(kind, project_id),
+    MissionContractVersion.objects.create(event=event, stream=_receipt_stream(receipt, project_id),
                                           sequence=receipt["sequence"], receipt=receipt, receipt_sha256=sha)
     return {**receipt, "receipt_sha256": sha}
 
@@ -233,7 +239,8 @@ def _data_binding(actor, project_id, data):
         "source": "native_training_input_preview", "dataset_id": dataset_id,
         "input_sha256": preview["input_sha256"], "prediction_contract_sha256": prediction["sha256"],
         "training_sha256": preview["training_sha256"], "prediction_contract": prediction,
-        "binding_revision": scope["binding_revision"],
+        "binding_revision": scope["binding_revision"], "training_options": data["training_options"],
+        "runtime_sha256": contracts.contract_digest(preview["runtime"]),
     }
 
 

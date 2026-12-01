@@ -64,3 +64,21 @@ code {
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
+fieldset {
+  margin-block: 0.5rem;
+  border: 1px solid var(--neutral-300);
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+dd {
+  margin: 0;
+}
+
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}

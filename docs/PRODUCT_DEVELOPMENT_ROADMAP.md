@@ -108,7 +108,7 @@ Remaining acceptance work across all26 current outcomes; a refinement inventory,
 
 Priorities: P0 correctness, security and operating foundations; P1 reviewable baseline/pilot; P2 credit and ongoing use; P3 selective research/expansion. Ready has no unmet prerequisites; waiting has unfinished task dependencies; blocked has a recorded external input, failure or reserved approval. In progress names an owned packet. Done requires qualified packet evidence; it does not close an outcome.
 
-Inventory: 66 tasks; ready: 3 (4.5%); in_progress: 0 (0.0%); waiting: 26 (39.4%); blocked: 6 (9.1%); done: 31 (47.0%).
+Inventory: 66 tasks; ready: 2 (3.0%); in_progress: 0 (0.0%); waiting: 26 (39.4%); blocked: 6 (9.1%); done: 32 (48.5%).
 
 Current remaining-scope inventory; task counts are not effort, release readiness or a guarantee that discovery adds no work.
 
@@ -626,7 +626,7 @@ Resolve effective installation/project/mission authority per stage and action.
 
 ### D18-T02 — Implement revocable grants and mixed HITL/HOTL enforcement
 
-**Priority / status:** P1 / ready. **Owner:** Backend/Security/Product. **Outcomes:** D18.
+**Priority / status:** P1 / done. **Owner:** Backend/Security/Product. **Outcomes:** D18.
 
 Bind exact or bounded approvals and standing authority with expiry, intervention and revocation.
 
@@ -635,6 +635,8 @@ Bind exact or bounded approvals and standing authority with expiry, intervention
 **Acceptance:** Silence/timeouts never approve.; Stale, wrong-role, expanded, expired or revoked authority blocks execution.
 
 **Source / rationale:** Remaining acceptance scope from D18; existing tested foundation is reused, not rebuilt.
+
+**Packet / evidence:** P192; [Mission grant execution and qualification](MISSION_GRANT_EXECUTION.md)
 
 ### D19-T01 — Persist missions, scoped workers and common budgets
 
@@ -2898,6 +2900,16 @@ Version MissionSpec, PolicyPack and OversightPolicy and expose an effective auth
 
 **Remaining:** D18-T02 covers revocable grants, approval expiry and intervention during execution. D26-T01 covers atomic proposal and transition history.
 
+### P192 — Enforce revocable mission grants for native development training
+
+**Packet status:** tested. **Mapped outcomes:** D18.
+
+Bind exact and bounded human approval or a supervised standing grant to the declared development data, task, native training plan, policy versions, actor and budget. Fence queue admission and worker publication under the current authority.
+
+**Evidence:** [Mission grant execution and qualification](MISSION_GRANT_EXECUTION.md)
+
+**Remaining:** D19 covers broader mission orchestration, D26 covers consequential decision history, and each additional executable adapter needs its own qualification.
+
 **Release qualification:** open. Design-partner acceptance and value gates: not_performed / not_performed.
 
 **Bounded agentic pilot prerequisites:** D01, D02, D03, D04, D05, D06, D07, D08, D09, D12, D18, D19, D20, D21, D22, D25, D26.
@@ -3056,9 +3068,13 @@ Version MissionSpec, PolicyPack, OversightPolicy and revocable AutonomyGrant. Re
 
 **Source mapping:** Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR01; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR04; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR08; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR09.
 
-**Progress:** P191 resolves versioned installation, project and mission policy for each supported stage and action. The effective oversight decision identifies the restrictions and versions that produced it. D18-T02 remains open for revocable grants, intervention and mixed HITL/HOTL enforcement during execution.
+**Progress:** P191 resolves versioned installation, project and mission policy for each supported stage and action. The effective oversight decision identifies the restrictions and versions that produced it. P192 applies independently issued exact approvals, bounded approvals and supervised standing grants to the pinned native development training plan. Revocation, expiry and policy changes fence execution and result publication.
 
-**Evidence:** [Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)
+**Evidence needed to close this outcome**
+
+Backend and Security must qualify each additional executable adapter against the same action authority, with D04 immutable evidence and D08 expert isolation, before broadening the mission profile. D19 and D26 retain their mission orchestration and decision-history gates.
+
+**Evidence:** [Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md); [Mission grant execution and qualification](MISSION_GRANT_EXECUTION.md)
 
 ### D19 Durable agent orchestration on shared execution services
 
