@@ -1,4 +1,5 @@
 from execution_jobs.views import JobReproductionView, JobFoldProvenanceView, JobLegacySelectionView, JobLegacyInputView, DatasetJobHistoryView, JobOperationalHandoffView, NativeAdoptionListView, NativeAdoptionView, NativeProtectedInputView, NativeAssessmentInputView, JobCandidateExportView, JobCandidateInputView, DatasetJobsView, JobDetailView, JobInputView, JobScoresView, JobTrainingInputView
+from access_control.mission_views import MissionContractListView, MissionContractDetailView
 from access_control.project_views import ProjectListView, ProjectMemberView
 from access_control.assistant_views import AssistantApprovalView, AssistantApproveView, AssistantCancelView, AssistantReceiptView
 from django.contrib import admin
@@ -25,6 +26,8 @@ router.register(r'declaration', DeclarationViewSet)
 router.register(r'feature-card', FeatureCardViewSet, basename='feature-card')
 
 urlpatterns = [
+    path('api/projects/<uuid:project_id>/mission-contracts/', MissionContractListView.as_view(), name='mission-contract-list'),
+    path('api/projects/<uuid:project_id>/mission-contracts/<uuid:version_id>/', MissionContractDetailView.as_view(), name='mission-contract-detail'),
     path('api/projects/', ProjectListView.as_view(), name='project-list'),
     path('api/projects/<uuid:project_id>/members/', ProjectMemberView.as_view(), name='project-member'),
     path('api/auth/session/', session_status, name='auth-session'),

@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
+import { TrainingMissionComponent } from '../mission-authority/training-mission.component';
 import { AuthService } from '../services/auth.service';
 import { PackageJobsComponent } from '../package-jobs/package-jobs.component';
 
@@ -88,7 +89,7 @@ function columnNames(text: string): string[] {
 @Component({
   selector: 'app-training-launch',
   standalone: true,
-  imports: [CommonModule, FormsModule, PackageJobsComponent],
+  imports: [CommonModule, FormsModule, PackageJobsComponent, TrainingMissionComponent],
   templateUrl: './training-launch.component.html',
   styleUrl: './training-launch.component.css',
   changeDetection: ChangeDetectionStrategy.Eager,

@@ -69,6 +69,12 @@ def main():
 
         return {**project_history_proof(), "review_fk": json.loads(admin(REVIEW_FK_PROOF_SQL))}
 
+    def mission_contract_proof():
+        from private_upgrade_schema_profile import MISSION_FK_PROOF_SQL, MISSION_KEYS_PROOF_SQL
+
+        return {**independent_review_proof(), "mission_fk": json.loads(admin(MISSION_FK_PROOF_SQL)),
+                "mission_keys": json.loads(admin(MISSION_KEYS_PROOF_SQL))}
+
     def receive():
         selector = selectors.DefaultSelector()
         try:
@@ -140,7 +146,15 @@ def main():
             assert ready["ready"] is True
             baseline = ready["snapshot"]
             receipt["baseline"] = ready
-            if baseline["migrations"] == 34:
+            if baseline["migrations"] == 35:
+                from private_upgrade_schema_profile import qualify_mission_contract_schema
+                assert ready["forward_migration"] == {
+                    "added_migration": ["access_control", "0005_missioncontractversion"],
+                    "earlier_project_and_event_preserved": True, "invented_contract_versions": 0,
+                }
+                mission_proof = mission_contract_proof()
+                receipt["schema_profile"] = qualify_mission_contract_schema(baseline, mission_proof)
+            elif baseline["migrations"] == 34:
                 from private_upgrade_schema_profile import qualify_independent_review_schema
                 review_proof = independent_review_proof()
                 receipt["schema_profile"] = qualify_independent_review_schema(baseline, review_proof)
@@ -1200,7 +1214,9 @@ def main():
             assert receipt["collation_restored"] == collation_baseline
             assert application("collation_end") == baseline
             check_all("column_collation/restored", False)
-            if baseline["migrations"] == 34:
+            if baseline["migrations"] == 35:
+                assert mission_contract_proof() == mission_proof
+            elif baseline["migrations"] == 34:
                 assert independent_review_proof() == review_proof
             elif baseline["migrations"] == 33:
                 assert project_history_proof() == history_proof
@@ -1225,7 +1241,12 @@ def main():
                 ET.SubElement(case_xml, "failure", message="unexpected startup evidence").text = json.dumps(result)
         ET.ElementTree(suite).write(reports / "qualification.xml", encoding="unicode")
     if receipt.get("schema_profile"):
-        expected = 813 if receipt["schema_profile"]["schema"] == "independent_review_schema_profile_v1" else 809
+        expected = {
+            "native_assessment_schema_profile_v1": 809,
+            "project_history_schema_profile_v1": 809,
+            "independent_review_schema_profile_v1": 813,
+            "mission_contract_schema_profile_v1": 817,
+        }[receipt["schema_profile"]["schema"]]
         if receipt["failed"] or len(cases) != expected:
             raise SystemExit("Expanded RI-trigger qualification failed; retain original reports.")
     else:

@@ -31,8 +31,39 @@ def main():
     from access_control.models import Project, ProjectMembership
     from execution_jobs import preflight, schema_presence
 
+    # The current fixture first writes a project and audit event under the exact
+    # predecessor graph, then applies only the new migration. Historical builds
+    # continue to run the original fresh migration path.
+    mission_migration = ("access_control", "0005_missioncontractversion")
+    previous = ("access_control", "0004_project_projectpolicy_projectartifact_and_more")
+    executor = MigrationExecutor(connection)
+    old_event = None
+    if mission_migration in executor.loader.graph.nodes:
+        leaves = executor.loader.graph.leaf_nodes()
+        assert mission_migration in leaves and not executor.loader.applied_migrations
+        prior = [previous if node == mission_migration else node for node in leaves]
+        executor.migrate(prior)
+        legacy = executor.loader.project_state(prior).apps
+        project_model = legacy.get_model("access_control", "Project")
+        event_model = legacy.get_model("access_control", "ProjectAuthorityEvent")
+        prior_project = project_model.objects.create(name="pre-mission-qualification")
+        event = event_model.objects.create(project=prior_project, authority_source="installation_operator",
+                                          operation="project", outcome="completed", resource={"scope": "synthetic"})
+        old_event = event_model.objects.values().get(pk=event.pk)
+        before_history = set(MigrationRecorder(connection).applied_migrations())
+        plan = MigrationExecutor(connection).migration_plan(leaves)
+        assert [(m.app_label, m.name, backwards) for m, backwards in plan] == [(*mission_migration, False)]
     with contextlib.redirect_stdout(sys.stderr):
         call_command("migrate", verbosity=0, interactive=False)
+    forward_evidence = None
+    if old_event is not None:
+        from access_control.models import MissionContractVersion, ProjectAuthorityEvent
+        assert set(MigrationRecorder(connection).applied_migrations()) == before_history | {mission_migration}
+        assert Project.objects.get(pk=prior_project.pk).name == "pre-mission-qualification"
+        assert ProjectAuthorityEvent.objects.values().get(pk=event.pk) == old_event
+        assert not MissionContractVersion.objects.exists()
+        forward_evidence = {"added_migration": list(mission_migration), "earlier_project_and_event_preserved": True,
+                            "invented_contract_versions": 0}
     preflight.check_application_role()
     with connection.cursor() as cursor:
         cursor.execute("SELECT current_user, session_user, current_setting('session_replication_role')")
@@ -387,7 +418,7 @@ def main():
             error = str(exc)
         return dict(error=error, broker_calls=broker.__enter__.return_value.ensure_connection.call_count)
 
-    print(json.dumps(dict(ready=True, snapshot=snapshot(), controls=controls())), flush=True)
+    print(json.dumps(dict(ready=True, snapshot=snapshot(), controls=controls(), forward_migration=forward_evidence)), flush=True)
     for line in sys.stdin:
         request = json.loads(line)
         try:

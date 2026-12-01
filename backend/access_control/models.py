@@ -186,3 +186,17 @@ class ProjectAuthorityEvent(models.Model):
     reason_code = models.CharField(max_length=64, blank=True)
     request_sha256 = models.CharField(max_length=64, blank=True)
     recorded_at = models.DateTimeField(default=timezone.now)
+
+
+class MissionContractVersion(models.Model):
+    """Append-only policy or mission resolution, linked to its attributable publication."""
+    event = models.OneToOneField(ProjectAuthorityEvent, primary_key=True, on_delete=models.PROTECT)
+    stream = models.CharField(max_length=64)
+    sequence = models.PositiveIntegerField()
+    receipt = models.JSONField()
+    receipt_sha256 = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['stream', 'sequence'], name='mission_contract_revision_unique'),
+        ]
