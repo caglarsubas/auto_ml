@@ -79,6 +79,8 @@ SPECIAL = {
     "assistant-cancel-action",
     "assistant-action-receipt",
     "project-member",
+    "mission-contract-list",
+    "mission-contract-detail",
     "package-review-detail",
     "package-review-receipt",
     "job-detail",
@@ -162,6 +164,10 @@ def authorize(request, view):
         except (AssistantActionApproval.DoesNotExist, ValueError, TypeError, ValidationError):
             raise projects.ProjectDenied("action_approval_unavailable") from None
         supplied.append(record.file_id)
+    elif name in {"mission-contract-list", "mission-contract-detail"}:
+        if request.method == "POST":
+            operation = "admin" if body.get("kind") == "project_policy" else "write"
+        scopes.append(projects.membership(request.user.pk, view.kwargs["project_id"], operation))
     elif name == "project-member":
         scopes.append(projects.membership(request.user.pk, view.kwargs["project_id"], "admin"))
     elif name in {"package-review-detail", "package-review-receipt"}:

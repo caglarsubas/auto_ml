@@ -15,6 +15,7 @@ import { forkJoin, of, Subscription } from 'rxjs';
 import { catchError, distinctUntilChanged, map, switchMap } from 'rxjs/operators';
 import { DataService } from '../services/data.service';
 import { ProjectWorkspaceService } from '../services/project-workspace.service';
+import { MissionAuthorityComponent } from '../mission-authority/mission-authority.component';
 import { ProjectMembershipComponent } from '../project-membership/project-membership.component';
 import { PackageReviewComponent } from '../package-review/package-review.component';
 import { TrainingLaunchComponent } from '../training-launch/training-launch.component';
@@ -26,6 +27,7 @@ import { TrainingLaunchComponent } from '../training-launch/training-launch.comp
     CommonModule,
     FormsModule,
     ProjectMembershipComponent,
+    MissionAuthorityComponent,
     PackageReviewComponent,
     TrainingLaunchComponent,
   ],

@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated": "2026-11-26",
+  "updated": "2026-12-01",
   "baseline_commit": "dac05741",
   "vision": "Build a developer-first, declarative tabular-ML platform that executes bounded modeling missions through specialized workers and independent confirmers. Accepted business and oversight declarations govern execution; every consequential decision and model carries attributable, reproducible evidence. Credit risk is first; classification and regression remain reusable.",
   "direction": [
@@ -1178,8 +1178,11 @@
         "Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR08",
         "Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR09"
       ],
-      "status": "planned",
-      "evidence": []
+      "status": "in_progress",
+      "evidence": [
+        "[Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)"
+      ],
+      "progress": "P191 resolves versioned installation, project and mission policy for each supported stage and action. The effective oversight decision identifies the restrictions and versions that produced it. D18-T02 remains open for revocable grants, intervention and mixed HITL/HOTL enforcement during execution."
     },
     {
       "id": "D19",
@@ -2316,6 +2319,10 @@
     {
       "date": "2026-11-26",
       "change": "The independent reviewer recorded technical approvals for synthetic classification and regression. The scope owner accepted the exercise, completing D09-T03. Of 66 delivery tasks, done rose from 29 to 30 (43.9% to 45.5%), open held at 30 (45.5%) and blocked fell from seven to six (10.6% to 9.1%). D22-T02 still requires two partner workflows and comparable effort and defect measurements."
+    },
+    {
+      "date": "2026-12-01",
+      "change": "P191 completes D18-T01 and makes D18-T02 and D26-T01 ready. Across 66 tasks, done rises from 30 to 31 (45.5% to 47.0%), open falls from 30 to 29 (45.5% to 43.9%) and six remain blocked (9.1%). D18 is in progress."
     }
   ],
   "implementation_packets": [
@@ -5687,6 +5694,21 @@
         "[Synthetic exercise acceptance on 26 November 2026](REVIEW_HANDOFF_PLAN.md#synthetic-exercise-acceptance-on-26-november-2026)"
       ],
       "remaining": "The scope owner accepted both synthetic cases. D22-T02 still requires two design partners and comparable effort and defect measurements."
+    },
+    {
+      "id": "P191",
+      "kind": "product_implementation",
+      "title": "Resolve mission policy and oversight by stage and action",
+      "items": [
+        "D18"
+      ],
+      "owner": "Backend/Security/Product",
+      "status": "tested",
+      "description": "Version MissionSpec, PolicyPack and OversightPolicy and expose an effective authority decision with its source for each supported stage and action. Installation and project restrictions limit mission scope.",
+      "evidence": [
+        "[Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)"
+      ],
+      "remaining": "D18-T02 covers revocable grants, approval expiry and intervention during execution. D26-T01 covers atomic proposal and transition history."
     }
   ],
   "release_qualification": {
@@ -5905,7 +5927,7 @@
   "progress_baseline": {
     "schema": "roadmap_progress_baseline_v1",
     "packet": "P190",
-    "source_commit": "43276b9ef2a070a5e6ad6e79f2135893cea74039",
+    "source_commit": "d4bcd5623255c4350b3f332cd5f3d2f5b14d273f",
     "outcomes": {
       "total": 26,
       "counts": {
@@ -7312,7 +7334,7 @@
         ],
         "priority": "P1",
         "owner": "Backend/Security/Product",
-        "phase": "queued",
+        "phase": "done",
         "dependencies": [
           "D01-T02",
           "D04-T01",
@@ -7324,8 +7346,12 @@
           "Scope cannot expand silently."
         ],
         "blockers": [],
-        "evidence": [],
-        "packet_refs": [],
+        "evidence": [
+          "[Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)"
+        ],
+        "packet_refs": [
+          "P191"
+        ],
         "order": 49,
         "basis": "Remaining acceptance scope from D18; existing tested foundation is reused, not rebuilt."
       },
@@ -7792,16 +7818,16 @@
     ],
     "baseline": {
       "schema": "roadmap_backlog_baseline_v1",
-      "label": "Before D09-T03 synthetic exercise acceptance",
-      "recorded_on": "2026-11-26",
-      "inventory_source_commit": "43276b9ef2a070a5e6ad6e79f2135893cea74039",
+      "label": "Before P191 mission policy contracts",
+      "recorded_on": "2026-12-01",
+      "inventory_source_commit": "d4bcd5623255c4350b3f332cd5f3d2f5b14d273f",
       "total": 66,
       "counts": {
         "ready": 2,
         "in_progress": 0,
         "waiting": 28,
-        "blocked": 7,
-        "done": 29
+        "blocked": 6,
+        "done": 30
       }
     },
     "baseline_history": [
@@ -8195,6 +8221,20 @@
           "waiting": 28,
           "blocked": 7,
           "done": 28
+        }
+      },
+      {
+        "schema": "roadmap_backlog_baseline_v1",
+        "label": "Before D09-T03 synthetic exercise acceptance",
+        "recorded_on": "2026-11-26",
+        "inventory_source_commit": "43276b9ef2a070a5e6ad6e79f2135893cea74039",
+        "total": 66,
+        "counts": {
+          "ready": 2,
+          "in_progress": 0,
+          "waiting": 28,
+          "blocked": 7,
+          "done": 29
         }
       }
     ]

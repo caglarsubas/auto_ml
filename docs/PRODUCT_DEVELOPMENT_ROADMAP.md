@@ -1,6 +1,6 @@
 # DeclarAI product development roadmap
 
-Updated 2026-11-26. Generated from `product-roadmap.json`; edit the ledger and run `python3 scripts/render_product_roadmap.py`.
+Updated 2026-12-01. Generated from `product-roadmap.json`; edit the ledger and run `python3 scripts/render_product_roadmap.py`.
 
 Build a developer-first, declarative tabular-ML platform that executes bounded modeling missions through specialized workers and independent confirmers. Accepted business and oversight declarations govern execution; every consequential decision and model carries attributable, reproducible evidence. Credit risk is first; classification and regression remain reusable.
 
@@ -108,7 +108,7 @@ Remaining acceptance work across all26 current outcomes; a refinement inventory,
 
 Priorities: P0 correctness, security and operating foundations; P1 reviewable baseline/pilot; P2 credit and ongoing use; P3 selective research/expansion. Ready has no unmet prerequisites; waiting has unfinished task dependencies; blocked has a recorded external input, failure or reserved approval. In progress names an owned packet. Done requires qualified packet evidence; it does not close an outcome.
 
-Inventory: 66 tasks; ready: 2 (3.0%); in_progress: 0 (0.0%); waiting: 28 (42.4%); blocked: 6 (9.1%); done: 30 (45.5%).
+Inventory: 66 tasks; ready: 3 (4.5%); in_progress: 0 (0.0%); waiting: 26 (39.4%); blocked: 6 (9.1%); done: 31 (47.0%).
 
 Current remaining-scope inventory; task counts are not effort, release readiness or a guarantee that discovery adds no work.
 
@@ -612,7 +612,7 @@ Run approved expert scorers only through the qualified D08 service.
 
 ### D18-T01 — Implement mission, policy and oversight contracts
 
-**Priority / status:** P1 / ready. **Owner:** Backend/Security/Product. **Outcomes:** D18.
+**Priority / status:** P1 / done. **Owner:** Backend/Security/Product. **Outcomes:** D18.
 
 Resolve effective installation/project/mission authority per stage and action.
 
@@ -622,9 +622,11 @@ Resolve effective installation/project/mission authority per stage and action.
 
 **Source / rationale:** Remaining acceptance scope from D18; existing tested foundation is reused, not rebuilt.
 
+**Packet / evidence:** P191; [Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)
+
 ### D18-T02 — Implement revocable grants and mixed HITL/HOTL enforcement
 
-**Priority / status:** P1 / waiting. **Owner:** Backend/Security/Product. **Outcomes:** D18.
+**Priority / status:** P1 / ready. **Owner:** Backend/Security/Product. **Outcomes:** D18.
 
 Bind exact or bounded approvals and standing authority with expiry, intervention and revocation.
 
@@ -760,7 +762,7 @@ Exercise effective view/row-security/project scopes, rotation/revocation, extrac
 
 ### D26-T01 — Persist proposals and authority atomically with transitions
 
-**Priority / status:** P1 / waiting. **Owner:** Backend/Security/Product/Independent Review. **Outcomes:** D26.
+**Priority / status:** P1 / ready. **Owner:** Backend/Security/Product/Independent Review. **Outcomes:** D26.
 
 Record consequential proposals before execution and append attributable outcomes/resources/findings for all terminal states.
 
@@ -2886,6 +2888,16 @@ Named focus targets, receipt state and recovery announcements, representative ke
 
 **Remaining:** The scope owner accepted both synthetic cases. D22-T02 still requires two design partners and comparable effort and defect measurements.
 
+### P191 — Resolve mission policy and oversight by stage and action
+
+**Packet status:** tested. **Mapped outcomes:** D18.
+
+Version MissionSpec, PolicyPack and OversightPolicy and expose an effective authority decision with its source for each supported stage and action. Installation and project restrictions limit mission scope.
+
+**Evidence:** [Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)
+
+**Remaining:** D18-T02 covers revocable grants, approval expiry and intervention during execution. D26-T01 covers atomic proposal and transition history.
+
 **Release qualification:** open. Design-partner acceptance and value gates: not_performed / not_performed.
 
 **Bounded agentic pilot prerequisites:** D01, D02, D03, D04, D05, D06, D07, D08, D09, D12, D18, D19, D20, D21, D22, D25, D26.
@@ -2991,7 +3003,7 @@ Security/platform work may progress alongside M1; release qualification requires
 | D06 | Identity and data governance | tested | D04 | Security/Backend |
 | D07 | Durable execution and production packaging | in_progress | D04 | Platform |
 | D08 | Governed assistant and sandboxed expert Python | in_progress | D01, D02, D04, D06, D07 | Security/AI |
-| D18 | Mission contracts and configurable oversight | planned | D01, D04, D06, D08 | Backend/Security/Product |
+| D18 | Mission contracts and configurable oversight | in_progress | D01, D04, D06, D08 | Backend/Security/Product |
 | D19 | Durable agent orchestration on shared execution services | planned | D07, D08, D18, D26 | Platform/Backend/Security |
 | D25 | Upload and PostgreSQL private snapshot intake | planned | D01, D02, D04, D06, D07, D18, D26 | Backend/Platform/Security/Data Owner |
 | D26 | Authoritative decision history and user accountability | planned | D04, D06, D07, D18 | Backend/Security/Product/Independent Review |
@@ -3043,6 +3055,10 @@ Version MissionSpec, PolicyPack, OversightPolicy and revocable AutonomyGrant. Re
 **Acceptance:** Mixed HITL/HOTL rules show their effective origin and govern every action. Wrong-role/stale approval, scope expansion, policy changes, unavailable supervision, expiry/revocation and intervention enforce declared behavior. Silence/timeouts never approve; dependent input changes invalidate authority.
 
 **Source mapping:** Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR01; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR04; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR08; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR09.
+
+**Progress:** P191 resolves versioned installation, project and mission policy for each supported stage and action. The effective oversight decision identifies the restrictions and versions that produced it. D18-T02 remains open for revocable grants, intervention and mixed HITL/HOTL enforcement during execution.
+
+**Evidence:** [Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)
 
 ### D19 Durable agent orchestration on shared execution services
 

@@ -1,0 +1,139 @@
+<button
+  type="button"
+  (click)="toggle()"
+  [attr.aria-expanded]="open"
+  [attr.aria-controls]="open ? 'mission-authority' : null"
+>
+  {{ open ? 'Close mission authority' : 'Inspect mission authority' }}
+</button>
+@if (open) {
+  <section class="policy" id="mission-authority" aria-labelledby="mission-authority-heading">
+    <h3 id="mission-authority-heading">Mission authority</h3>
+    @if (loading) {
+      <p role="status">Loading the policy version…</p>
+    }
+    @if (error) {
+      <p role="alert">{{ error }}</p>
+      <button type="button" (click)="loadDirectory()">Reload policy list</button>
+    }
+    @if (directory; as list) {
+      <label for="authority-version">Policy or saved mission</label>
+      <select id="authority-version" [ngModel]="selected" (ngModelChange)="selectVersion($event)">
+        <option value="project">Current project policy</option>
+        <option value="installation">Current installation policy</option>
+        @for (mission of list.mission_specs; track mission.version_id) {
+          <option [value]="mission.version_id">Mission {{ mission.version_id }}</option>
+        }
+      </select>
+      @if (!list.mission_specs.length) {
+        <p>This project has no saved mission contracts.</p>
+      }
+      @if (list.policy_conflict) {
+        <p role="alert">
+          The installation policy has changed. A project administrator must review the project
+          policy before a new mission can use it.
+        </p>
+      }
+    }
+    @if (version; as current) {
+      <details>
+        <summary>Policy version fingerprints</summary>
+        <p>
+          Contract document <code>{{ current.sha256 }}</code>
+        </p>
+        <p>
+          Resolved oversight policy <code>{{ current.resolution_sha256 }}</code>
+        </p>
+        @if (current.receipt_sha256) {
+          <p>
+            Publication receipt <code>{{ current.receipt_sha256 }}</code>
+          </p>
+        }
+        @if (current.document.dataset_sha256) {
+          <p>
+            Development dataset {{ current.document.dataset_id }}
+            <code>{{ current.document.dataset_sha256 }}</code>
+          </p>
+          <p>
+            Prediction contract <code>{{ current.document.prediction_contract_sha256 }}</code>
+          </p>
+          <p>
+            Training plan <code>{{ current.document.training_sha256 }}</code>
+          </p>
+        }
+        @for (pin of current.policy_versions | keyvalue; track pin.key) {
+          <p>
+            {{ words(pin.key) }} <code>{{ pin.value }}</code>
+          </p>
+        }
+      </details>
+      @if (selected !== 'project' && selected !== 'installation') {
+        <p>This saved mission shows the rules in force when it was recorded.</p>
+      }
+      @if (current.effective_rules.length) {
+        <p>
+          These rules describe the authority an action requires. Execution requires a separate
+          approval or grant.
+        </p>
+        <label for="authority-action">Stage and action</label>
+        <select id="authority-action" [ngModel]="ruleIndex" (ngModelChange)="selectRule($event)">
+          @for (action of current.effective_rules; track action.action; let index = $index) {
+            <option [ngValue]="index">
+              {{ words(action.stage) }} · {{ words(action.action) }}
+            </option>
+          }
+        </select>
+        @if (rule) {
+          <table>
+            <caption>
+              {{
+                words(rule.stage)
+              }}
+              ·
+              {{
+                words(rule.action)
+              }}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Control</th>
+                <th scope="col">Effective rule</th>
+                <th scope="col">Set by</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (detail of details; track detail.label) {
+                <tr>
+                  <th scope="row">{{ detail.label }}</th>
+                  <td>{{ detail.value }}</td>
+                  <td>{{ detail.origin }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+        <table>
+          <caption>
+            Aggregate limits
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Resource</th>
+              <th scope="col">Maximum</th>
+              <th scope="col">Set by</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (field of limitFields; track field.key) {
+              <tr>
+                <th scope="row">{{ field.label }}</th>
+                <td>{{ current.limits[field.key] }}</td>
+                <td>{{ current.limit_origins[field.key] }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    }
+  </section>
+}

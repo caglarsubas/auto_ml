@@ -395,6 +395,17 @@
         </p>
       }
     </section>
+    @if (role === 'developer' && reviewedOptions && preview.prediction_contract.sha256) {
+      <app-training-mission
+        [projectId]="projectId"
+        [datasetId]="fileId"
+        [options]="reviewedOptions"
+        [datasetSha]="preview.input_sha256"
+        [predictionSha]="preview.prediction_contract.sha256"
+        [trainingSha]="preview.training_sha256"
+        [previewSeconds]="preview.budget.seconds"
+      />
+    }
   }
   @if (submittedId) {
     <p role="status">

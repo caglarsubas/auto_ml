@@ -1,6 +1,6 @@
 # DeclarAI agentic execution specification
 
-Status: adopted design requirements in P08; product implementation remains planned. The sole outcome/status ledger is [product-roadmap.json](product-roadmap.json); its [generated roadmap](PRODUCT_DEVELOPMENT_ROADMAP.md) contains the sole implementation queue. This specification defines contracts and acceptance detail, not another roadmap or runtime queue.
+P08 adopted these design requirements. D18-T01 implements the mission and policy contracts described in [Mission policy contracts](MISSION_POLICY_CONTRACTS.md). The sole outcome/status ledger is [product-roadmap.json](product-roadmap.json); its [generated roadmap](PRODUCT_DEVELOPMENT_ROADMAP.md) contains the sole implementation queue. This specification defines contracts and acceptance detail, not another roadmap or runtime queue.
 
 Source: user-approved decisions in **Plan agentic roadmap shift**, chat `01a11b66-2049-7542-8d8b-daefb9f7ab2b`. Reconciled against merged main `506945f9742bd7bdc5d599f422ad360dc473c929` (PR #97). The original roadmap baseline, D01–D17, P01–P07 records and qualification evidence remain preserved. P08 validates documentation/ledger consistency; it does not qualify agent execution, security, deployment or customer use.
 

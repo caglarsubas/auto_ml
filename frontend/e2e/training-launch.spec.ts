@@ -274,3 +274,66 @@ test('reviewer can inspect history while launch and forged preview remain denied
   await expect(page.locator('app-training-launch')).toHaveCount(0);
   await expect(page.getByLabel('Project datasets')).toHaveCount(0);
 });
+
+test('a developer records a one-action mission before training and a reviewer can inspect its authority', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signIn(page);
+  const admissions: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/jobs\/datasets\/\d+\/(\?|$)/.test(r.url()))
+      admissions.push(r.url());
+  });
+  await open(page, 'Training binary.csv');
+  await fill(page);
+  const { receipt: training } = await preview(page);
+  const panel = page.getByRole('region', { name: 'Training mission contract' });
+  await panel.getByRole('button', { name: 'Prepare mission contract' }).click();
+  await panel.getByLabel('Mission runtime limit (seconds)').fill('20');
+  const recorded = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/mission-contracts/'),
+  );
+  await panel.getByRole('button', { name: 'Save training mission contract' }).press('Enter');
+  const response = await recorded;
+  expect(response.status()).toBe(201);
+  const mission = await response.json();
+  expect(mission.document).toMatchObject({
+    dataset_id: response.request().postDataJSON().dataset_id,
+    dataset_sha256: training.input_sha256,
+    training_sha256: training.training_sha256,
+    prediction_contract_sha256: training.prediction_contract.sha256,
+    limits: { max_actions: 1, max_parallel_jobs: 1, max_runtime_seconds: 20 },
+    actions: [{ stage: 'modeling', action: 'train', mode: 'hitl' }],
+  });
+  expect(mission.execution_authorized).toBe(false);
+  await expect(panel.getByRole('status')).toContainText(mission.version_id);
+  expect(admissions).toEqual([]);
+
+  const reviewerContext = await browser.newContext({ baseURL });
+  try {
+    const reviewer = await reviewerContext.newPage();
+    await signIn(reviewer, '-training-reviewer');
+    await reviewer.getByRole('button', { name: 'Inspect mission authority' }).press('Enter');
+    const inspector = reviewer.getByRole('region', { name: 'Mission authority' });
+    await inspector.getByLabel('Policy or saved mission').selectOption(mission.version_id);
+    const rule = inspector.getByRole('table', { name: 'modeling · train' });
+    await expect(
+      rule.getByRole('row', { name: 'Oversight Human approval required mission', exact: true }),
+    ).toBeVisible();
+    await expect(
+      rule.getByRole('row', { name: /Required checks.*prediction contract.*mandatory/ }),
+    ).toBeVisible();
+    await expect(inspector.getByRole('table', { name: 'Aggregate limits' })).toContainText('20');
+    await inspector.getByText('Policy version fingerprints', { exact: true }).click();
+    await expect(inspector).toContainText(training.prediction_contract.sha256);
+    await expect(inspector).toContainText(training.input_sha256);
+    await expect(inspector).toContainText(training.training_sha256);
+    await expect(inspector).toContainText(mission.receipt_sha256);
+    await inspector.getByLabel('Policy or saved mission').selectOption('installation');
+    await expect(inspector.getByText(training.input_sha256)).toHaveCount(0);
+  } finally {
+    await reviewerContext.close();
+  }
+});

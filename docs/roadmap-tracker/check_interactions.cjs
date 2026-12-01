@@ -22,4 +22,16 @@ const metrics=JSON.parse(fs.readFileSync(process.argv[2],'utf8')).status_metrics
 run(metrics);
 const empty=JSON.parse(JSON.stringify(metrics));for(const key of ['outcomes','packets']){empty[key].total=0;for(const s in empty[key].counts){empty[key].counts[s]=0;empty[key].percentages[s]=0;}}empty.delivery={tested:0,d07_tested:0,tested_added:0,d07_added:0,previous_packet:null,recent:[]};
 assert.match(run(empty),/No delivery packets/);
-console.log(JSON.stringify({checks:9,passed:true,validation:'isolated_JS_logic_only',browser:false,network:false}));
+// A packet's PR and main evidence can have different job inventories.
+const checksText = template.slice(template.indexOf('const qualifiedChecksText='), template.indexOf("$('#focus-band').innerHTML"));
+const packetSource = template.slice(template.indexOf('function packetHTML('), template.indexOf("let packetStatus="));
+const packetContext = {
+  last: { packet: 'P191', verified: true, merge: '12345678', pr_ci: {jobs: Array(7)}, main_ci: {jobs: Array(8)} },
+  esc: String, pill: String, statusLabel: String, statusClass: String, external: String,
+  depButton: String, evidenceLink: String, record: String, paragraphs: String,
+  packet: { id: 'P191', items: ['D18'], evidence: [] }
+};
+const detail = vm.runInNewContext(checksText + packetSource + '\npacketHTML(packet)', packetContext);
+assert.match(detail, /PR CI passed 7 checks and merged main passed 8\./);
+assert.doesNotMatch(detail, /D07|all six checks/);
+console.log(JSON.stringify({checks:11,passed:true,validation:'isolated_JS_logic_only',browser:false,network:false}));

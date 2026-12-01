@@ -52,15 +52,15 @@ INDEX = [
     "CREATE INDEX native_job_project_history_idx ON public.execution_jobs_nativejob USING btree (project_id, created_at DESC, id DESC)",
 ]
 REVIEW_MIGRATION = ("deployment", "0003_native_assessment_review")
-REVIEW_FK_PROOF_SQL = """
+_FK_PROOF_SQL = """
     WITH foreign_key AS (
         SELECT k.*, local.attnotnull
         FROM pg_catalog.pg_constraint k
         JOIN pg_catalog.pg_attribute local ON local.attrelid = k.conrelid AND k.conkey = ARRAY[local.attnum]
         JOIN pg_catalog.pg_attribute target ON target.attrelid = k.confrelid AND k.confkey = ARRAY[target.attnum]
         WHERE k.contype = 'f'
-            AND k.conrelid = 'public.deployment_packagereview'::regclass AND local.attname = 'native_assessment_id'
-            AND k.confrelid = 'public.execution_jobs_nativejob'::regclass AND target.attname = 'id'
+            AND k.conrelid = 'public.{local_table}'::regclass AND local.attname = '{local_column}'
+            AND k.confrelid = 'public.{target_table}'::regclass AND target.attname = 'id'
     )
     SELECT json_build_object(
         'constraints', (SELECT json_agg(json_build_array(
@@ -71,6 +71,32 @@ REVIEW_FK_PROOF_SQL = """
             JOIN foreign_key k ON k.oid = t.tgconstraint WHERE t.tgisinternal)
     )
 """
+# Only fixed catalog identifiers below are substituted. Requests never supply SQL.
+REVIEW_FK_PROOF_SQL = _FK_PROOF_SQL.format(
+    local_table="deployment_packagereview", local_column="native_assessment_id", target_table="execution_jobs_nativejob"
+)
+MISSION_FK_PROOF_SQL = _FK_PROOF_SQL.format(
+    local_table="access_control_missioncontractversion", local_column="event_id", target_table="access_control_projectauthorityevent"
+)
+MISSION_KEYS_PROOF_SQL = """
+    SELECT json_agg(json_build_array(k.contype, ordered.columns, k.convalidated, k.condeferrable,
+                                    i.indisunique, i.indisvalid, i.indisready, i.indimmediate)
+                    ORDER BY k.contype)
+    FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_index i ON i.indexrelid = k.conindid
+    CROSS JOIN LATERAL (
+        SELECT array_agg(a.attname ORDER BY n.ord) AS columns
+        FROM unnest(k.conkey) WITH ORDINALITY AS n(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = n.attnum
+    ) ordered
+    WHERE k.conrelid = 'public.access_control_missioncontractversion'::regclass AND k.contype IN ('p', 'u')
+"""
+MISSION_MIGRATION = ("access_control", "0005_missioncontractversion")
+MISSION_FK_ROLES = {
+    ("access_control_missioncontractversion", "RI_FKey_check_ins"),
+    ("access_control_missioncontractversion", "RI_FKey_check_upd"),
+    ("access_control_projectauthorityevent", "RI_FKey_noaction_del"),
+    ("access_control_projectauthorityevent", "RI_FKey_noaction_upd"),
+}
 REVIEW_FK_ROLES = {
     ("deployment_packagereview", "RI_FKey_check_ins"),
     ("deployment_packagereview", "RI_FKey_check_upd"),
@@ -136,5 +162,48 @@ def qualify_independent_review_schema(snapshot, proof):
         "previous_profile": old,
         "added_migration": migration,
         "native_assessment_foreign_key": foreign_key,
+        "all_roles_require_fault_testing": True,
+    }
+
+def qualify_mission_contract_schema(snapshot, proof):
+    """Verify the exact additive D18 table, then recursively verify the entire predecessor."""
+    migrations = proof["migrations"]
+    migration = list(MISSION_MIGRATION)
+    rows = snapshot["all_internal"]
+    foreign_key = proof["mission_fk"]
+    roles = foreign_key["roles"] or ()
+    new_ids = {row[0]: row[1] for row in roles}
+    if (
+        set(proof) != {"migrations", "indexes", "review_fk", "mission_fk", "mission_keys"}
+        or snapshot["migrations"] != 35
+        or snapshot["internal_triggers"] != 172
+        or len(rows) != 172
+        or len({row[0] for row in rows}) != 172
+        or migrations.count(migration) != 1
+        or proof["mission_keys"] != [
+            ["p", ["event_id"], True, False, True, True, True, True],
+            ["u", ["stream", "sequence"], True, False, True, True, True, True],
+        ]
+        or foreign_key["constraints"] != [[True, True, True, "s", "a", "a", True]]
+        or len(roles) != 4
+        or len(new_ids) != 4
+        or {tuple(row[1:]) for row in roles} != MISSION_FK_ROLES
+        or {row[0]: row[1] for row in rows if row[0] in new_ids} != new_ids
+    ):
+        raise ValueError("mission_contract_fixture_schema_profile_changed")
+    previous_rows = [row for row in rows if row[0] not in new_ids]
+    old = qualify_independent_review_schema(
+        {"migrations": 34, "internal_triggers": 168, "all_internal": previous_rows},
+        {"migrations": [row for row in migrations if row != migration],
+         "indexes": proof["indexes"], "review_fk": proof["review_fk"]},
+    )
+    return {
+        "schema": "mission_contract_schema_profile_v1",
+        "migrations": 35,
+        "internal_triggers": 172,
+        "previous_profile": old,
+        "added_migration": migration,
+        "mission_event_foreign_key": foreign_key,
+        "mission_keys": proof["mission_keys"],
         "all_roles_require_fault_testing": True,
     }

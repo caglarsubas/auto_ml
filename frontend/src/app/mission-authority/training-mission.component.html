@@ -1,0 +1,36 @@
+<section aria-labelledby="training-mission-heading">
+  <h4 id="training-mission-heading">Training mission contract</h4>
+  @if (savedId) {
+    <p role="status">
+      Mission contract saved. Find version <code>{{ savedId }}</code> under Inspect mission
+      authority in the project workspace.
+    </p>
+  } @else if (project) {
+    <p>
+      This contract covers one modeling action on the previewed development data, with one job and
+      human approval before training.
+    </p>
+    <label for="mission-runtime">Mission runtime limit (seconds)</label>
+    <input
+      type="number"
+      id="mission-runtime"
+      min="1"
+      step="1"
+      [max]="project.limits.max_runtime_seconds"
+      [(ngModel)]="seconds"
+      [disabled]="busy || !!pending"
+    />
+    <p>The project allows up to {{ project.limits.max_runtime_seconds }} seconds.</p>
+    <button type="button" (click)="save()" [disabled]="busy || !validBudget">
+      {{ pending && !busy ? 'Retry saving this contract' : 'Save training mission contract' }}
+    </button>
+  } @else {
+    <button type="button" (click)="prepare()" [disabled]="busy">Prepare mission contract</button>
+  }
+  @if (busy) {
+    <p role="status">Checking mission authority…</p>
+  }
+  @if (error) {
+    <p role="alert">{{ error }}</p>
+  }
+</section>
