@@ -266,3 +266,12 @@ def test_unsupported_or_stale_mission_stops_before_development_input_admission(w
     assert post(w.clients["developer"], route(w), altered).status_code == 409
     assert admissions.count() == initial
     assert not MissionContractVersion.objects.exists()
+
+
+def test_missing_previously_reviewed_input_reports_conflict_without_path(world):  # noqa: F811
+    request = body(world, "mission_spec")
+    world.path.unlink()
+    response = post(world.clients["developer"], route(world), request)
+    assert response.status_code == 409 and response.json()["error_code"] == "mission_contract_conflict"
+    assert "input is unavailable" in response.json()["error"] and str(world.path) not in response.json()["error"]
+    assert not MissionContractVersion.objects.exists()

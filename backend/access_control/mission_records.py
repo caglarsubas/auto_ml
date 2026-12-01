@@ -3,6 +3,7 @@ import uuid
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection, connections, transaction
 
 from access_control import mission_contracts as contracts, projects
@@ -220,7 +221,10 @@ def _data_binding(actor, project_id, data):
     scope = projects.dataset_authority(actor.pk, positive_file_id(dataset_id), "write")
     if scope["project_id"] != str(project_id):
         raise projects.ProjectDenied()
-    preview = training_search.preview(actor, dataset_id, data["training_options"])
+    try:
+        preview = training_search.preview(actor, dataset_id, data["training_options"])
+    except (FileNotFoundError, ObjectDoesNotExist):
+        raise ContractConflict("The reviewed development input is unavailable. Review the source before retrying.") from None
     prediction = preview["prediction_contract"]
     if (preview["training_sha256"] != expected_training or preview["input_sha256"] != document.get("dataset_sha256")
             or prediction["sha256"] != document.get("prediction_contract_sha256")):
