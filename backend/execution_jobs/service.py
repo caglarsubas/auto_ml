@@ -24,7 +24,7 @@ from deployment.evidence import parse_metadata, verify_bundle
 from deployment.reviews import digest, lock_authority
 from deployment.scoring_receipts import require_digest
 from execution_jobs.models import QueueLock, NativeJob, JobEvent
-from execution_jobs import csv_scoring, training_search, training_scoring, native_assessment, legacy_execution
+from execution_jobs import csv_scoring, training_search, training_scoring, native_assessment, legacy_execution, mission_execution
 from modeling.execution_artifacts import projection_lock
 
 ACTIVE = {"running", "cancel_requested"}
@@ -102,6 +102,10 @@ def runtime(kind=KIND):
                      "modeling/execution_artifacts.py", "execution_jobs/training_search.py",
                      "execution_jobs/training_scoring.py", "deployment/scoring_receipts.py",
                      "access_control/project_http.py"):
+            result["sources"][name] = hashlib.sha256((Path(settings.BASE_DIR) / name).read_bytes()).hexdigest()
+    if kind == training_search.KIND:
+        for name in ("execution_jobs/mission_execution.py", "access_control/mission_grants.py",
+                     "access_control/mission_records.py", "access_control/mission_contracts.py"):
             result["sources"][name] = hashlib.sha256((Path(settings.BASE_DIR) / name).read_bytes()).hexdigest()
     if kind == native_assessment.KIND:
         for name in ("execution_jobs/assessment_intake.py", "execution_jobs/assessment_reuse.py"):
@@ -534,7 +538,7 @@ def close(job, state, reason, *, metadata_only=False):
 
 def claim(identifier):
     with locked():
-        job = NativeJob.objects.select_for_update().get(pk=identifier)
+        job = mission_execution.jobs_with_enrollment().select_for_update().get(pk=identifier)
         if job.state != "queued" or NativeJob.objects.filter(state__in=ACTIVE).count() >= LIMITS["max_active"]:
             return None
         if timezone.now() >= job.expires_at:
@@ -550,7 +554,9 @@ def claim(identifier):
         if not isinstance(job.specification, dict) or not isinstance(job.specification.get("kind"), str):
             close(job, "blocked", "job_specification_invalid", metadata_only=True)
             return None
+        grant = None
         try:
+            grant = mission_execution.boundary_grant(job)
             recheck_execution(job)
         except (projects.ProjectDenied, ObjectDoesNotExist):
             close(job, "blocked", "job_authority_changed", metadata_only=True)
@@ -569,11 +575,23 @@ def claim(identifier):
         if now >= job.expires_at:
             close(job, "failed", "job_expired", metadata_only=True)
             return None
+        if grant:
+            try:
+                mission_execution.check_clock(grant)
+            except JobConflict as exc:
+                close(job, "blocked", exc.code, metadata_only=True)
+                return None
+            if job.attempts == 0:
+                # Reserve the entire action at admission. Its first live claim
+                # starts one clock shared by every attempt, including recovery.
+                job.expires_at = min(job.expires_at, now + timedelta(seconds=grant["runtime_seconds"]))
         job.state, job.lease_token = "running", uuid.uuid4()
         job.lease_until = now + timedelta(seconds=LIMITS["lease_seconds"])
         job.attempts += 1
-        record(job, "started", detail={"attempt": job.attempts},
-               update_fields=["state", "lease_token", "lease_until", "attempts", "revision"])
+        fields = ["state", "lease_token", "lease_until", "attempts", "revision"]
+        if grant and job.attempts == 1:
+            fields.append("expires_at")
+        record(job, "started", detail={"attempt": job.attempts}, update_fields=fields)
         return job, job.lease_token
 
 
@@ -627,7 +645,7 @@ def _checkpoint_row(identifier, fields):
     return rows[0]
 
 
-def checkpoint(identifier, token, deadline):
+def checkpoint(identifier, token, deadline, *, mission_expected=False):
     # Checkpoints need guards and execution authority, never stored outputs or
     # publication history. Keep referenced training-result validation explicit
     # in recheck_execution rather than loading this job's unrelated payloads.
@@ -636,11 +654,22 @@ def checkpoint(identifier, token, deadline):
         "specification", "project", "dataset", "source_dataset",
     ))
     _checkpoint_guards(job, token, deadline)
+    # The claimed specification tells the worker when a mission reference is
+    # mandatory even if the persisted marker disappears during a fit. Ordinary
+    # manual work pays no grant/policy query at numerical checkpoints.
+    grant = None
+    bound = isinstance(job.specification, dict) and "mission_authority" in job.specification
+    if bound or mission_expected:
+        if not bound or _saved_kind(job) != training_search.KIND:
+            raise JobConflict("mission_reservation_changed")
+        grant = mission_execution.recheck(job)
     recheck_execution(job)
     # Authority reads can outlast a lease or work deadline, or overlap a
     # cancellation/requeue. Refresh only the guards before returning to work.
     current = _checkpoint_row(identifier, ("id", "state", "lease_token", "lease_until", "expires_at"))
     _checkpoint_guards(current, token, deadline)
+    if grant:
+        mission_execution.check_clock(grant)
 
 
 def _owns_live_lease(job, token, now):
@@ -651,12 +680,12 @@ def _owns_live_lease(job, token, now):
 
 def finish(identifier, token, state, reason="", result=None, *, deadline=None):
     with locked():
-        job = NativeJob.objects.select_for_update().get(pk=identifier)
+        job = mission_execution.jobs_with_enrollment().select_for_update().get(pk=identifier)
         now = timezone.now()
         if not _owns_live_lease(job, token, now):
             return
         if job.state == "cancel_requested":
-            close(job, "cancelled", "actor_cancelled", metadata_only=True)
+            close(job, "cancelled", job.reason_code or "actor_cancelled", metadata_only=True)
             return
         if now >= job.expires_at:
             close(job, "failed", "job_expired", metadata_only=True)
@@ -664,6 +693,7 @@ def finish(identifier, token, state, reason="", result=None, *, deadline=None):
         if state == "succeeded" and deadline is not None and time.monotonic() >= deadline:
             close(job, "blocked", "job_time_budget_exceeded", metadata_only=True)
             return
+        grant = None
         try:
             # Same project/binding/member locks as authoritative membership edits.
             from django.contrib.auth import get_user_model
@@ -671,6 +701,7 @@ def finish(identifier, token, state, reason="", result=None, *, deadline=None):
             execution_specification(job)
             execution_scope_bindings(job)
             actor = get_user_model().objects.get(pk=job.authority["actor_id"])
+            grant = mission_execution.boundary_grant(job)
             lock_authority(actor, job.dataset_id, None)
             if job.source_dataset_id is not None:
                 lock_authority(actor, job.source_dataset_id, None)
@@ -710,6 +741,12 @@ def finish(identifier, token, state, reason="", result=None, *, deadline=None):
                 and (not prepared_result or not native_assessment.publish_assessment(job, prepared_result))):
             close(job, "blocked", "job_assessment_receipt_changed", metadata_only=True)
             return
+        if grant:
+            try:
+                mission_execution.check_clock(grant)
+            except JobConflict as exc:
+                close(job, "blocked", exc.code, metadata_only=True)
+                return
         job.result, job.result_sha256 = prepared_result, prepared_digest
         close(job, state, reason)
 
@@ -723,7 +760,10 @@ def execute(identifier):
     deadline = time.monotonic() + LIMITS["seconds"]
 
     def check():
-        checkpoint(identifier, token, deadline)
+        if "mission_authority" in spec:
+            checkpoint(identifier, token, deadline, mission_expected=True)
+        else:
+            checkpoint(identifier, token, deadline)
 
     def metadata(path):
         check()
@@ -813,16 +853,25 @@ def reconcile():
         now = timezone.now()
         # Recovery needs transition metadata only. Deferred saves in record()
         # retain opaque inputs/results without fetching or rewriting them.
-        jobs = NativeJob.objects.only(
+        jobs = mission_execution.jobs_with_enrollment().only(
             "id", "state", "revision", "attempts", "lease_token", "lease_until",
             "next_dispatch", "expires_at", "reason_code", "finished_at",
         )
         for job in jobs.select_for_update().filter(state__in=ACTIVE, lease_until__lte=now):
             if job.state == "cancel_requested":
-                close(job, "cancelled", "actor_cancelled_after_lease", metadata_only=True)
+                reason = "mission_grant_revoked" if job.reason_code == "mission_grant_revoked" else "actor_cancelled_after_lease"
+                close(job, "cancelled", reason, metadata_only=True)
             elif job.attempts >= LIMITS["attempts"] or job.expires_at <= now:
                 close(job, "failed", "job_attempts_exhausted", metadata_only=True)
             else:
+                try:
+                    mission_execution.recheck_recovery(job)
+                except (projects.ProjectDenied, ObjectDoesNotExist):
+                    close(job, "blocked", "job_authority_changed", metadata_only=True)
+                    continue
+                except JobConflict as exc:
+                    close(job, "blocked", exc.code, metadata_only=True)
+                    continue
                 job.state, job.lease_token, job.lease_until, job.next_dispatch = "queued", None, None, now
                 record(job, "requeued", detail={"reason_code": "worker_lease_expired"},
                        update_fields=["state", "lease_token", "lease_until", "next_dispatch", "revision"])

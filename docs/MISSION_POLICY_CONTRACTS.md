@@ -1,6 +1,6 @@
 # Mission policy contracts
 
-D18-T01 lets a developer record a mission before starting a model fit. A project member can inspect which stage and action the mission covers, who must oversee it, which inputs it binds and which policy set each limit. Saving a contract records the declaration. D18-T02 owns issuing an approval or standing grant, checking expiry and revocation, and enforcing intervention during execution.
+D18-T01 lets a developer record a mission before starting a model fit. A project member can inspect which stage and action the mission covers, who must oversee it, which inputs it binds and which policy set each limit. Saving a contract records the declaration. D18-T02 adds independent approvals, supervised standing grants and worker enforcement for native development training. See [Mission grants for native training](MISSION_GRANT_EXECUTION.md).
 
 ## Record and review a training mission
 

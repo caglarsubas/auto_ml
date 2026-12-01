@@ -85,6 +85,25 @@ describe('Mission contract workspace', () => {
     expect(component.version?.sha256).toBe('installation-digest');
   });
 
+  it('can inspect an older saved version by UUID and rejects an unrelated policy record', () => {
+    const component = TestBed.createComponent(MissionAuthorityComponent).componentInstance;
+    component.projectId = 'project-one';
+    component.toggle();
+    http.expectOne(url).flush(directory);
+    const older = '00000000-0000-4000-8000-000000000001';
+    component.inspectId(older);
+    http.expectOne(url + older + '/').flush({
+      ...policy,
+      version_id: older,
+      document: { dataset_id: 3, training_sha256: 'plan' },
+    });
+    expect(component.version?.version_id).toBe(older);
+    component.inspectId(older);
+    http.expectOne(url + older + '/').flush({ ...policy, version_id: older });
+    expect(component.version).toBeUndefined();
+    expect(component.error).toContain('could not be verified');
+  });
+
   function training() {
     const component = TestBed.createComponent(TrainingMissionComponent).componentInstance;
     component.projectId = 'project-one';

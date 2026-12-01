@@ -6,9 +6,12 @@ import {
   Component,
   inject,
   Input,
+  ElementRef,
+  ViewChild,
   OnChanges,
   OnDestroy,
 } from '@angular/core';
+import { MissionGrantsComponent } from './mission-grants.component';
 import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { AuthService } from '../services/auth.service';
@@ -18,7 +21,7 @@ import { ActionRule, AuthorityVersion, Layer, Limit, MissionDirectory } from './
 @Component({
   selector: 'app-mission-authority',
   standalone: true,
-  imports: [FormsModule, KeyValuePipe],
+  imports: [FormsModule, KeyValuePipe, MissionGrantsComponent],
   templateUrl: './mission-authority.component.html',
   styleUrl: './mission-authority.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -27,11 +30,15 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
   @Input({ required: true }) projectId = '';
   @Input({ required: true }) membershipRevision = '';
 
+  @ViewChild('toggleButton') private toggleButton?: ElementRef<HTMLButtonElement>;
+
   open = false;
   loading = false;
   error = '';
   directory?: MissionDirectory;
   selected = 'project';
+  lookup = '';
+  historicalId = '';
   version?: AuthorityVersion;
   rule?: ActionRule;
   details: { label: string; value: string; origin: Layer }[] = [];
@@ -67,7 +74,13 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
     this.loadDirectory();
   }
 
-  loadDirectory(): void {
+  inspectSaved(versionId: string): void {
+    this.open = true;
+    this.toggleButton?.nativeElement.focus();
+    this.loadDirectory(versionId);
+  }
+
+  loadDirectory(saved?: string): void {
     this.request?.unsubscribe();
     this.directory = undefined;
     this.version = undefined;
@@ -79,13 +92,26 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
       next: (directory) => {
         this.directory = directory;
         this.loading = false;
-        this.show(directory.project_policy);
+        if (saved) this.inspectId(saved);
+        else this.show(directory.project_policy);
       },
       error: () =>
         this.fail(
           'Project policies could not be loaded. Refresh your project access and try again.',
         ),
     });
+  }
+
+  inspectId(value: string): void {
+    const id = value.trim().toLowerCase();
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) {
+      this.error = 'Enter the complete mission version UUID from its saved receipt.';
+      return;
+    }
+    this.historicalId = this.directory?.mission_specs.some((item) => item.version_id === id)
+      ? ''
+      : id;
+    this.selectVersion(id);
   }
 
   selectVersion(selected: string): void {
@@ -102,7 +128,11 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
       );
       return;
     }
-    if (!this.directory.mission_specs.some((mission) => mission.version_id === selected)) return;
+    if (
+      selected !== this.historicalId &&
+      !this.directory.mission_specs.some((mission) => mission.version_id === selected)
+    )
+      return;
     this.loading = true;
     this.request = this.http
       .get<AuthorityVersion>(this.url + encodeURIComponent(selected) + '/', {
@@ -111,6 +141,17 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
       .subscribe({
         next: (version) => {
           this.loading = false;
+          if (
+            selected === this.historicalId &&
+            (version.version_id !== selected ||
+              !version.document.dataset_id ||
+              !version.document.training_sha256)
+          ) {
+            this.fail(
+              'A saved training mission with this version ID could not be verified in this project.',
+            );
+            return;
+          }
           this.show(version);
         },
         error: () =>
@@ -201,6 +242,7 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
   private reset(): void {
     this.request?.unsubscribe();
     this.open = false;
+    this.lookup = this.historicalId = '';
     this.details = [];
     this.loading = false;
     this.directory = undefined;

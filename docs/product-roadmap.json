@@ -1180,9 +1180,11 @@
       ],
       "status": "in_progress",
       "evidence": [
-        "[Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)"
+        "[Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)",
+        "[Mission grant execution and qualification](MISSION_GRANT_EXECUTION.md)"
       ],
-      "progress": "P191 resolves versioned installation, project and mission policy for each supported stage and action. The effective oversight decision identifies the restrictions and versions that produced it. D18-T02 remains open for revocable grants, intervention and mixed HITL/HOTL enforcement during execution."
+      "progress": "P191 resolves versioned installation, project and mission policy for each supported stage and action. The effective oversight decision identifies the restrictions and versions that produced it. P192 applies independently issued exact approvals, bounded approvals and supervised standing grants to the pinned native development training plan. Revocation, expiry and policy changes fence execution and result publication.",
+      "closure_evidence": "Backend and Security must qualify each additional executable adapter against the same action authority, with D04 immutable evidence and D08 expert isolation, before broadening the mission profile. D19 and D26 retain their mission orchestration and decision-history gates."
     },
     {
       "id": "D19",
@@ -2323,6 +2325,10 @@
     {
       "date": "2026-12-01",
       "change": "P191 completes D18-T01 and makes D18-T02 and D26-T01 ready. Across 66 tasks, done rises from 30 to 31 (45.5% to 47.0%), open falls from 30 to 29 (45.5% to 43.9%) and six remain blocked (9.1%). D18 is in progress."
+    },
+    {
+      "date": "2026-12-01",
+      "change": "P192 completes D18-T02 on the native development training profile. Across 66 tasks, done rises from 31 to 32 (47.0% to 48.5%), open falls from 29 to 28 (43.9% to 42.4%) and six remain blocked (9.1%). D26-T01 and D17-T01 remain ready."
     }
   ],
   "implementation_packets": [
@@ -5709,6 +5715,21 @@
         "[Mission policy contracts and qualification](MISSION_POLICY_CONTRACTS.md)"
       ],
       "remaining": "D18-T02 covers revocable grants, approval expiry and intervention during execution. D26-T01 covers atomic proposal and transition history."
+    },
+    {
+      "id": "P192",
+      "kind": "product_implementation",
+      "title": "Enforce revocable mission grants for native development training",
+      "items": [
+        "D18"
+      ],
+      "owner": "Backend/Security/Product",
+      "status": "tested",
+      "description": "Bind exact and bounded human approval or a supervised standing grant to the declared development data, task, native training plan, policy versions, actor and budget. Fence queue admission and worker publication under the current authority.",
+      "evidence": [
+        "[Mission grant execution and qualification](MISSION_GRANT_EXECUTION.md)"
+      ],
+      "remaining": "D19 covers broader mission orchestration, D26 covers consequential decision history, and each additional executable adapter needs its own qualification."
     }
   ],
   "release_qualification": {
@@ -5926,8 +5947,8 @@
   ],
   "progress_baseline": {
     "schema": "roadmap_progress_baseline_v1",
-    "packet": "P190",
-    "source_commit": "d4bcd5623255c4350b3f332cd5f3d2f5b14d273f",
+    "packet": "P191",
+    "source_commit": "44a0d4978419dbe7d5cf1d6e263e99fa0072e147",
     "outcomes": {
       "total": 26,
       "counts": {
@@ -5937,9 +5958,9 @@
       }
     },
     "packets": {
-      "total": 190,
+      "total": 191,
       "counts": {
-        "done": 189,
+        "done": 190,
         "open": 0,
         "blocked": 1
       }
@@ -7364,7 +7385,7 @@
         ],
         "priority": "P1",
         "owner": "Backend/Security/Product",
-        "phase": "queued",
+        "phase": "done",
         "dependencies": [
           "D18-T01"
         ],
@@ -7373,8 +7394,12 @@
           "Stale, wrong-role, expanded, expired or revoked authority blocks execution."
         ],
         "blockers": [],
-        "evidence": [],
-        "packet_refs": [],
+        "evidence": [
+          "[Mission grant execution and qualification](MISSION_GRANT_EXECUTION.md)"
+        ],
+        "packet_refs": [
+          "P192"
+        ],
         "order": 50,
         "basis": "Remaining acceptance scope from D18; existing tested foundation is reused, not rebuilt."
       },
@@ -7818,16 +7843,16 @@
     ],
     "baseline": {
       "schema": "roadmap_backlog_baseline_v1",
-      "label": "Before P191 mission policy contracts",
+      "label": "Before P192 revocable mission grants",
       "recorded_on": "2026-12-01",
-      "inventory_source_commit": "d4bcd5623255c4350b3f332cd5f3d2f5b14d273f",
+      "inventory_source_commit": "44a0d4978419dbe7d5cf1d6e263e99fa0072e147",
       "total": 66,
       "counts": {
-        "ready": 2,
+        "ready": 3,
         "in_progress": 0,
-        "waiting": 28,
+        "waiting": 26,
         "blocked": 6,
-        "done": 30
+        "done": 31
       }
     },
     "baseline_history": [
@@ -8235,6 +8260,20 @@
           "waiting": 28,
           "blocked": 7,
           "done": 29
+        }
+      },
+      {
+        "schema": "roadmap_backlog_baseline_v1",
+        "label": "Before P191 mission policy contracts",
+        "recorded_on": "2026-12-01",
+        "inventory_source_commit": "d4bcd5623255c4350b3f332cd5f3d2f5b14d273f",
+        "total": 66,
+        "counts": {
+          "ready": 2,
+          "in_progress": 0,
+          "waiting": 28,
+          "blocked": 6,
+          "done": 30
         }
       }
     ]

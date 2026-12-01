@@ -1,4 +1,5 @@
 <button
+  #toggleButton
   type="button"
   (click)="toggle()"
   [attr.aria-expanded]="open"
@@ -21,10 +22,21 @@
       <select id="authority-version" [ngModel]="selected" (ngModelChange)="selectVersion($event)">
         <option value="project">Current project policy</option>
         <option value="installation">Current installation policy</option>
+        @if (historicalId) {
+          <option [value]="historicalId">Mission {{ historicalId }}</option>
+        }
         @for (mission of list.mission_specs; track mission.version_id) {
           <option [value]="mission.version_id">Mission {{ mission.version_id }}</option>
         }
       </select>
+      <details>
+        <summary>Find a mission by version ID</summary>
+        <form (ngSubmit)="inspectId(lookup)">
+          <label for="mission-lookup">Saved mission version UUID</label>
+          <input id="mission-lookup" name="missionLookup" maxlength="36" [(ngModel)]="lookup" />
+          <button type="submit" [disabled]="loading || !lookup.trim()">Find mission</button>
+        </form>
+      </details>
       @if (!list.mission_specs.length) {
         <p>This project has no saved mission contracts.</p>
       }
@@ -133,6 +145,14 @@
             }
           </tbody>
         </table>
+        @if (
+          selected !== 'project' &&
+          selected !== 'installation' &&
+          rule?.stage === 'modeling' &&
+          rule?.action === 'train'
+        ) {
+          <app-mission-grants [projectId]="projectId" [mission]="current" [rule]="rule!" />
+        }
       }
     }
   </section>

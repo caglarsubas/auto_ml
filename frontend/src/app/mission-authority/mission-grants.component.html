@@ -1,0 +1,245 @@
+<section class="policy" aria-labelledby="mission-grants-title">
+  <h4 id="mission-grants-title">Training execution authority</h4>
+  <button type="button" (click)="refresh()" [disabled]="reading || busy || !!pending">
+    Refresh grant status
+  </button>
+  @if (notice) {
+    <p role="status">{{ notice }}</p>
+  }
+  @if (busy) {
+    <p role="status">Checking grant authority…</p>
+  }
+  @if (error) {
+    <p role="alert">{{ error }}</p>
+  }
+  @if (pending && !busy) {
+    <button type="button" (click)="retry()">Retry the same request</button>
+  }
+  @if (directory; as state) {
+    @if (state.reason) {
+      <p>{{ state.reason }}</p>
+    }
+    @if (state.can_propose) {
+      <details>
+        <summary>Propose training authority</summary>
+        <form (ngSubmit)="propose()">
+          <fieldset [disabled]="busy || !!pending">
+            <legend>Proposal for the saved training plan</legend>
+            <label for="grant-type">Authority requested</label>
+            <select id="grant-type" name="grantType" [(ngModel)]="type">
+              @if (rule.mode === 'hitl') {
+                <option value="exact">One exact training action</option>
+                <option value="bounded">A bounded number of training actions</option>
+              } @else {
+                <option value="standing">Standing grant with supervisor check-ins</option>
+              }
+            </select>
+            @if (type !== 'exact') {
+              <label for="grant-uses">Maximum uses (1–{{ mission.limits.max_actions }})</label>
+              <input
+                id="grant-uses"
+                name="uses"
+                type="number"
+                min="1"
+                step="1"
+                [max]="mission.limits.max_actions"
+                [(ngModel)]="uses"
+              />
+            }
+            <label for="grant-lifetime">Grant lifetime in minutes (1–1440)</label>
+            <input
+              id="grant-lifetime"
+              name="minutes"
+              type="number"
+              min="1"
+              max="1440"
+              step="1"
+              [(ngModel)]="minutes"
+            />
+            <p>Each use must match the saved dataset, prediction declaration and training plan.</p>
+            <button type="submit" [disabled]="!validProposal">Request independent approval</button>
+          </fieldset>
+        </form>
+      </details>
+    }
+    @if (cursor || state.next_cursor) {
+      <nav aria-label="Grant history pages">
+        @if (cursor) {
+          <button type="button" (click)="changePage('')" [disabled]="busy || !!pending">
+            Latest grants
+          </button>
+        }
+        @if (state.next_cursor; as older) {
+          <button type="button" (click)="changePage(older)" [disabled]="busy || !!pending">
+            Older grants
+          </button>
+        }
+      </nav>
+    }
+    @if (!state.grants.length) {
+      <p>No execution authority has been proposed for this mission.</p>
+    } @else {
+      <label for="mission-grant-id">Proposal or grant</label>
+      <select
+        id="mission-grant-id"
+        [ngModel]="grant?.grant_id || ''"
+        (ngModelChange)="select($event)"
+        [disabled]="busy || !!pending"
+      >
+        <option value="">Select a grant</option>
+        @for (item of state.grants; track item.grant_id) {
+          <option [value]="item.grant_id">
+            {{ grantName(item.grant_type) }} · {{ describe(item.status) }} · {{ item.grant_id }}
+          </option>
+        }
+      </select>
+    }
+    @if (grant; as g) {
+      <h5 aria-live="polite">{{ grantName(g.grant_type) }} · {{ describe(g.status) }}</h5>
+      @if (g.reason) {
+        <p>{{ g.reason }}</p>
+      }
+      <dl>
+        <dt>Action and data</dt>
+        <dd>Native training on development dataset {{ mission.document.dataset_id }}</dd>
+        <dt>Issued to</dt>
+        <dd>Developer account {{ g.issued_to_actor_id }}</dd>
+        @if (g.approved_by_actor_id) {
+          <dt>Approved by</dt>
+          <dd>Account {{ g.approved_by_actor_id }}</dd>
+        }
+        <dt>Allowed training uses</dt>
+        <dd>{{ g.used }} of {{ g.max_uses }} used · {{ g.remaining_uses }} remaining</dd>
+        <dt>Runtime per use</dt>
+        <dd>{{ g.runtime_seconds }} seconds</dd>
+        <dt>Respond by (local time)</dt>
+        <dd>
+          <time [attr.datetime]="g.respond_by">{{ g.respond_by | date: 'medium' }}</time>
+        </dd>
+        <dt>Expires (local time)</dt>
+        <dd>
+          <time [attr.datetime]="g.expires_at">{{ g.expires_at | date: 'medium' }}</time>
+        </dd>
+        @if (g.supervision_until) {
+          <dt>Supervision valid until (local time)</dt>
+          <dd>
+            <time [attr.datetime]="g.supervision_until">{{
+              g.supervision_until | date: 'medium'
+            }}</time>
+          </dd>
+        }
+      </dl>
+      <details>
+        <summary>Grant evidence and bindings</summary>
+        @if (options; as trainingOptions) {
+          <details>
+            <summary>Reviewed training options and prediction declaration</summary>
+            <pre>{{ trainingOptions | json }}</pre>
+          </details>
+        }
+        <p>
+          Mission receipt <code>{{ g.mission_receipt_sha256 }}</code>
+        </p>
+        @if (mission.data_binding?.runtime_sha256; as runtime) {
+          <p>
+            Approved mission runtime <code>{{ runtime }}</code>
+          </p>
+        }
+        <p>
+          Proposal <code>{{ g.proposal_sha256 }}</code>
+        </p>
+        @if (g.grant_sha256) {
+          <p>
+            Approval <code>{{ g.grant_sha256 }}</code>
+          </p>
+        }
+        <p>
+          Current grant event <code>{{ g.receipt_sha256 }}</code>
+        </p>
+        @if (g.exact_job_id) {
+          <p>
+            Exact job ID <code>{{ g.exact_job_id }}</code>
+          </p>
+        }
+      </details>
+      @if (g.can_approve) {
+        <label
+          ><input type="checkbox" [(ngModel)]="confirmed" [disabled]="busy || !!pending" />
+          I have reviewed this mission, the allowed uses, runtime and expiry.
+        </label>
+        <button
+          type="button"
+          [disabled]="busy || !!pending || !confirmed"
+          (click)="decide('approve')"
+        >
+          {{
+            g.grant_type === 'standing'
+              ? 'Issue supervised standing grant'
+              : 'Approve training authority'
+          }}
+        </button>
+      }
+      @if (g.can_check_in) {
+        <button type="button" [disabled]="busy || !!pending" (click)="decide('check_in')">
+          Record supervisor check-in
+        </button>
+      }
+      @if (g.can_revoke) {
+        <p id="revoke-grant-effect">
+          Revoking stops further training and cancels active jobs under this grant.
+        </p>
+        <button
+          type="button"
+          aria-describedby="revoke-grant-effect"
+          [disabled]="busy || !!pending"
+          (click)="decide('revoke')"
+        >
+          Revoke training authority
+        </button>
+      }
+      @if (g.can_execute) {
+        @if (options) {
+          <button type="button" [disabled]="busy || !!pending" (click)="execute()">
+            Queue training under this grant
+          </button>
+        } @else {
+          <p>
+            This mission has no frozen training options. Prepare a fresh training preview, record a
+            new mission version and request independent approval.
+          </p>
+        }
+      }
+      @if (g.jobs.length) {
+        @if (g.used > g.jobs.length) {
+          <p>
+            Showing the latest {{ g.jobs.length }} of {{ g.used }} jobs. Earlier receipts are
+            available in the dataset’s training history.
+          </p>
+        }
+        <table>
+          <caption>
+            Training jobs under this grant
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Job</th>
+              <th scope="col">State</th>
+              <th scope="col">Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (job of g.jobs; track job.id) {
+              <tr>
+                <th scope="row">
+                  <code>{{ job.id }}</code>
+                </th>
+                <td>{{ job.state }}</td>
+                <td>{{ job.reason_code || '—' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    }
+  }
+</section>

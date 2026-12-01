@@ -4,6 +4,8 @@ import {
   ChangeDetectionStrategy,
   Component,
   Input,
+  Output,
+  EventEmitter,
   OnChanges,
   OnDestroy,
   ViewChild,
@@ -99,6 +101,8 @@ export class TrainingLaunchComponent implements OnChanges, OnDestroy {
   @Input({ required: true }) projectId!: string;
   @Input({ required: true }) role!: string;
   @Input() datasetName = '';
+  @Output() inspectMission = new EventEmitter<string>();
+  grantRequired = false;
   @ViewChild(PackageJobsComponent) jobs?: PackageJobsComponent;
   draft = emptyDraft();
   preview: any = null;
@@ -153,9 +157,11 @@ export class TrainingLaunchComponent implements OnChanges, OnDestroy {
     this.draft = emptyDraft();
     this.preview = this.reviewedOptions = this.pending = null;
     this.approved = this.busy = false;
+    this.grantRequired = false;
     this.error = this.submittedId = '';
   }
   changed(): void {
+    this.grantRequired = false;
     this.preview = this.reviewedOptions = null;
     this.approved = false;
     this.error = '';
@@ -381,6 +387,7 @@ export class TrainingLaunchComponent implements OnChanges, OnDestroy {
       this.role !== 'developer' ||
       !this.preview ||
       !this.approved ||
+      this.grantRequired ||
       !this.jobs?.directory?.jobs_enabled
     )
       return;
@@ -449,6 +456,13 @@ export class TrainingLaunchComponent implements OnChanges, OnDestroy {
       return;
     }
     this.pending = null;
+    if (mutation && code === 'mission_grant_required') {
+      this.grantRequired = true;
+      this.approved = false;
+      this.error =
+        'This plan requires mission authority. In the project workspace, open Inspect mission authority, select its saved mission and request or use an approved training grant.';
+      return;
+    }
     this.changed();
     const advice: Record<string, string> = {
       job_training_requires_fresh_development_input:

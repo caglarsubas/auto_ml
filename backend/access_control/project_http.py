@@ -1,5 +1,6 @@
 """Explicit native endpoint registry; absent policies fail closed in governed mode."""
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError
 from django.http import JsonResponse
@@ -81,6 +82,7 @@ SPECIAL = {
     "project-member",
     "mission-contract-list",
     "mission-contract-detail",
+    "mission-grant-list",
     "package-review-detail",
     "package-review-receipt",
     "job-detail",
@@ -97,6 +99,10 @@ SPECIAL = {
     "job-candidate-input",
 }
 READ_POST = {"evaluation-pack", "deployment-pack", "crisp-export", "package-review-list", "package-review-detail", "dataset-jobs", "job-detail", "vif-detail", "native-adoption", "native-protected-input", "native-assessment-input", "job-legacy-input"}
+
+
+LEGACY_MODELING_START = {"modeling-start": "training", "champion-promote": "champion",
+                         "sfs-start": "sfs", "hyperparam-start": "hpo"}
 
 
 class AuthorityUnavailable(APIException):
@@ -164,6 +170,9 @@ def authorize(request, view):
         except (AssistantActionApproval.DoesNotExist, ValueError, TypeError, ValidationError):
             raise projects.ProjectDenied("action_approval_unavailable") from None
         supplied.append(record.file_id)
+    elif name == "mission-grant-list":
+        operation = "write" if body.get("operation") == "propose" else "read"
+        scopes.append(projects.membership(request.user.pk, view.kwargs["project_id"], operation))
     elif name in {"mission-contract-list", "mission-contract-detail"}:
         if request.method == "POST":
             operation = "admin" if body.get("kind") == "project_policy" else "write"
@@ -227,6 +236,20 @@ def authorize(request, view):
         projects.validate_paths(request.user.pk, file_id, values, operation)
     if len({scope["project_id"] for scope in scopes}) > 1:
         raise projects.ProjectDenied("pipeline_dataset_project_mismatch")
+    # These views historically run inside the web process when the queue is
+    # disabled. A governed modeling restriction must survive that configuration.
+    if name in LEGACY_MODELING_START and request.method == "POST" and not settings.DECLARAI_JOBS_ENABLED:
+        from execution_jobs import mission_execution
+        from execution_jobs.service import JobConflict
+
+        if "mission_authority" in body:
+            raise projects.ProjectDenied("mission_grant_requires_queue")
+        try:
+            mission_execution.require_unbound_manual_plan(
+                related["project_id"], file_id, actions=mission_execution.legacy_actions(LEGACY_MODELING_START[name]),
+            )
+        except JobConflict as exc:
+            raise projects.ProjectDenied(exc.code) from exc
     return name, scopes
 
 

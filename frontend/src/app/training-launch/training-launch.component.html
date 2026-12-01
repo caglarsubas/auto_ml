@@ -378,13 +378,19 @@
           type="checkbox"
           [ngModel]="approved"
           (ngModelChange)="approved = $event"
-          [disabled]="locked"
+          [disabled]="locked || grantRequired"
         />I reviewed this exact declaration, folds, input, runtime and execution budget.</label
       >
       <button
         type="button"
         (click)="submit()"
-        [disabled]="locked || !approved || !jobs?.directory?.jobs_enabled || role !== 'developer'"
+        [disabled]="
+          locked ||
+          grantRequired ||
+          !approved ||
+          !jobs?.directory?.jobs_enabled ||
+          role !== 'developer'
+        "
       >
         Queue reviewed training search
       </button>
@@ -397,6 +403,8 @@
     </section>
     @if (role === 'developer' && reviewedOptions && preview.prediction_contract.sha256) {
       <app-training-mission
+        (savedMission)="grantRequired = true; approved = false"
+        (inspectMission)="inspectMission.emit($event)"
         [projectId]="projectId"
         [datasetId]="fileId"
         [options]="reviewedOptions"

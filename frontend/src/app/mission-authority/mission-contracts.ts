@@ -25,6 +25,7 @@ export interface AuthorityVersion {
     training_sha256?: string;
   };
   receipt_sha256?: string;
+  data_binding?: { training_options?: Record<string, unknown>; runtime_sha256?: string };
   resolution_sha256: string;
   sha256: string;
   effective_rules: ActionRule[];
