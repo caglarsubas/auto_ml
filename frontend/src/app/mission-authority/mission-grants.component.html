@@ -1,5 +1,5 @@
 <section class="policy" aria-labelledby="mission-grants-title">
-  <h4 id="mission-grants-title">Training execution authority</h4>
+  <h4 #sourceHeading id="mission-grants-title" tabindex="-1">Training execution authority</h4>
   <button type="button" (click)="refresh()" [disabled]="reading || busy || !!pending">
     Refresh grant status
   </button>
@@ -96,6 +96,17 @@
         </form>
       </details>
     }
+    @if (sourceId && !grant) {
+      <p role="status">
+        Looking for proposal <code>{{ sourceId }}</code
+        >.
+        {{
+          state.next_cursor
+            ? 'Open the older grants page to continue.'
+            : 'This proposal is unavailable in the current directory.'
+        }}
+      </p>
+    }
     @if (cursor || state.next_cursor) {
       <nav aria-label="Grant history pages">
         @if (cursor) {
@@ -104,7 +115,12 @@
           </button>
         }
         @if (state.next_cursor; as older) {
-          <button type="button" (click)="changePage(older)" [disabled]="busy || !!pending">
+          <button
+            #olderPage
+            type="button"
+            (click)="changePage(older)"
+            [disabled]="busy || !!pending"
+          >
             Older grants
           </button>
         }
@@ -115,6 +131,7 @@
     } @else {
       <label for="mission-grant-id">Proposal or grant</label>
       <select
+        #grantSelect
         id="mission-grant-id"
         [ngModel]="grant?.grant_id || ''"
         (ngModelChange)="select($event)"

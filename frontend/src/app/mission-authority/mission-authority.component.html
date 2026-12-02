@@ -80,6 +80,14 @@
         }
       </details>
       @if (selected !== 'project' && selected !== 'installation') {
+        @if (current.version_id; as missionId) {
+          <app-mission-history
+            [projectId]="projectId"
+            [missionId]="missionId"
+            [startOpen]="missionId === historyMissionId"
+            (inspectGrant)="inspectGrant($event)"
+          />
+        }
         <p>This saved mission shows the rules in force when it was recorded.</p>
       }
       @if (current.effective_rules.length) {

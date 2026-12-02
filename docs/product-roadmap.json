@@ -1393,9 +1393,10 @@
       ],
       "status": "in_progress",
       "evidence": [
-        "[Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)"
+        "[Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)",
+        "[Mission decision history and corrections](MISSION_DECISION_HISTORY.md)"
       ],
-      "progress": "P193 binds each enrolled native training job to its saved proposal and authorizing decision. Grant dispositions, worker transitions and terminal evidence commit with their corresponding state. D26-T02 covers complete authorized replay, redaction and appended corrections."
+      "progress": "P193 binds each governed native development job to its saved proposal and independent approval. P194 lets authorized project members recover the decision history for a mission and trace each correction back to its original event. D26 remains in progress for mission actions introduced by later orchestration and lifecycle work."
     }
   ],
   "research_sources": [
@@ -2336,6 +2337,10 @@
     {
       "date": "2026-12-02",
       "change": "P193 completes D26-T01 for governed native development training. Across 66 tasks, done rises from 32 to 33 (48.5% to 50.0%), open falls from 28 to 27 (42.4% to 40.9%), and six remain blocked (9.1%). D19-T01 and D26-T02 become ready. D26 is in progress."
+    },
+    {
+      "date": "2026-12-02",
+      "change": "P194 completes D26-T02 for governed native development training. Of 66 tasks, done increases from 33 to 34 (50.0% to 51.5%), open decreases from 27 to 26 (40.9% to 39.4%), and six remain blocked (9.1%). D25-T01 becomes ready alongside D19-T01 and D17-T01."
     }
   ],
   "implementation_packets": [
@@ -5752,6 +5757,21 @@
         "[Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)"
       ],
       "remaining": "D26-T02 owns full history replay, redaction and appended corrections. D19 and D21 cover broader mission orchestration and live supervision."
+    },
+    {
+      "id": "P194",
+      "kind": "product_implementation",
+      "title": "Replay mission decision history and append attributable corrections",
+      "items": [
+        "D26"
+      ],
+      "owner": "Backend/Security/Product/Independent Review",
+      "status": "tested",
+      "description": "Recover the original decisions, authority, job events and outcomes of a governed native training mission across pages and reconnects. Show versioned evidence references and apply access controls and redaction on every read. Record scoped corrections as additional events.",
+      "evidence": [
+        "[Mission decision history and corrections](MISSION_DECISION_HISTORY.md)"
+      ],
+      "remaining": "D19-T01 extends durable mission execution. D25-T01 covers governed data-source declarations. Future mission actions need their own evidence integration."
     }
   ],
   "release_qualification": {
@@ -5969,8 +5989,8 @@
   ],
   "progress_baseline": {
     "schema": "roadmap_progress_baseline_v1",
-    "packet": "P192",
-    "source_commit": "0819e6188c7bad3ac3bf37c1483e60117d68e0b3",
+    "packet": "P193",
+    "source_commit": "d611e3088c3f92b35504de11d89ab886dfbfa1d6",
     "outcomes": {
       "total": 26,
       "counts": {
@@ -5980,9 +6000,9 @@
       }
     },
     "packets": {
-      "total": 192,
+      "total": 193,
       "counts": {
-        "done": 191,
+        "done": 192,
         "open": 0,
         "blocked": 1
       }
@@ -7852,7 +7872,7 @@
         ],
         "priority": "P1",
         "owner": "Backend/Security/Product/Independent Review",
-        "phase": "queued",
+        "phase": "done",
         "dependencies": [
           "D26-T01"
         ],
@@ -7861,24 +7881,28 @@
           "Authorized users recover complete history while sensitive content remains protected."
         ],
         "blockers": [],
-        "evidence": [],
-        "packet_refs": [],
+        "evidence": [
+          "[Mission decision history and corrections](MISSION_DECISION_HISTORY.md)"
+        ],
+        "packet_refs": [
+          "P194"
+        ],
         "order": 66,
         "basis": "Remaining acceptance scope from D26; existing tested foundation is reused, not rebuilt."
       }
     ],
     "baseline": {
       "schema": "roadmap_backlog_baseline_v1",
-      "label": "Before P193 atomic mission decisions",
+      "label": "Before P194 mission decision history",
       "recorded_on": "2026-12-02",
-      "inventory_source_commit": "0819e6188c7bad3ac3bf37c1483e60117d68e0b3",
+      "inventory_source_commit": "d611e3088c3f92b35504de11d89ab886dfbfa1d6",
       "total": 66,
       "counts": {
-        "ready": 2,
+        "ready": 3,
         "in_progress": 0,
-        "waiting": 26,
+        "waiting": 24,
         "blocked": 6,
-        "done": 32
+        "done": 33
       }
     },
     "baseline_history": [
@@ -8314,6 +8338,20 @@
           "waiting": 26,
           "blocked": 6,
           "done": 31
+        }
+      },
+      {
+        "schema": "roadmap_backlog_baseline_v1",
+        "label": "Before P193 atomic mission decisions",
+        "recorded_on": "2026-12-02",
+        "inventory_source_commit": "0819e6188c7bad3ac3bf37c1483e60117d68e0b3",
+        "total": 66,
+        "counts": {
+          "ready": 2,
+          "in_progress": 0,
+          "waiting": 26,
+          "blocked": 6,
+          "done": 32
         }
       }
     ]

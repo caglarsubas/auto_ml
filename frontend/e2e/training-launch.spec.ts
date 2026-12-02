@@ -365,7 +365,7 @@ async function recordMission(page: Page, type: MissionGrantType, objective: stri
   await expect(page.getByRole('button', { name: 'Queue reviewed training search' })).toBeDisabled();
   await form.getByRole('button', { name: 'Open this mission’s authority' }).click();
   await expect(page.getByRole('button', { name: 'Close mission authority' })).toBeFocused();
-  return { mission, options };
+  return { mission, options, savedRequest: missionResponse.request().postDataJSON() };
 }
 async function inspect(as: Page, missionId: string) {
   await as.getByRole('button', { name: 'Inspect mission authority' }).click();
@@ -645,5 +645,115 @@ test('a reviewer rejects a training proposal and the developer withdraws a separ
     ).toHaveCount(0);
   } finally {
     await context.close();
+  }
+});
+
+test('an independent reviewer appends a correction and recovers the redacted history from its replay link', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { savedRequest } = await recordMission(
+    page,
+    'exact',
+    'Inspect the append-only synthetic record.',
+  );
+  // The standard training form creates a one-action mission. Seed a second, valid mission
+  // through the authenticated API to exercise navigation from a non-training rule.
+  const project = savedRequest.document.project_id;
+  const csrf = (await (await page.request.get(API_BASE_URL + 'auth/session/')).json()).csrf_token;
+  const saved = await page.request.post(
+    API_BASE_URL + 'projects/' + project + '/mission-contracts/',
+    {
+      data: {
+        ...savedRequest,
+        request_id: crypto.randomUUID(),
+        document: {
+          ...savedRequest.document,
+          actions: [
+            { stage: 'business_understanding', action: 'accept_requirements' },
+            ...savedRequest.document.actions,
+          ],
+        },
+      },
+      headers: { 'X-CSRFToken': csrf },
+    },
+  );
+  expect(saved.status()).toBe(201);
+  const mission = await saved.json();
+  await page.goto('/home');
+  await inspect(page, mission.version_id);
+  await page.getByLabel('Stage and action').selectOption({ label: 'modeling · train' });
+  const privateNote = 'Synthetic proposal context visible in the grant workspace.';
+  const { proposal } = await proposeGrant(page, 'exact', privateNote);
+  await proposeGrant(page, 'exact', 'Read another proposal for the same synthetic mission.');
+  const reviewerContext = await browser.newContext({ baseURL });
+  try {
+    const reviewer = await reviewerContext.newPage();
+    await signIn(reviewer, '-training-reviewer');
+    await inspect(reviewer, mission.version_id);
+    await reviewer.getByRole('button', { name: 'Open decision history' }).press('Enter');
+    const history = reviewer.getByRole('region', { name: 'Mission decision history' });
+    const source = history
+      .getByRole('listitem', { name: 'Training proposed', exact: true })
+      .filter({ hasText: proposal.grant_id });
+    await source.getByText('Evidence for Training proposed', { exact: true }).click();
+    await expect(source).toContainText(proposal.receipt_sha256);
+    await expect(history).not.toContainText(privateNote);
+    await expect(
+      reviewer.getByRole('region', { name: 'Training execution authority' }),
+    ).toHaveCount(0);
+    await source.getByRole('button', { name: 'Inspect original proposal' }).press('Enter');
+    const original = reviewer.getByLabel('Proposal or grant');
+    await expect(original).toBeFocused();
+    await expect(original).toHaveValue(proposal.grant_id);
+    await expect(reviewer.getByText(privateNote, { exact: true })).toBeVisible();
+    await source.getByRole('button', { name: 'Correct this record' }).press('Enter');
+    const form = history.getByRole('form', { name: 'Append a correction' });
+    await form.getByLabel('Correction to record').selectOption('exploratory_only');
+    const written = reviewer.waitForResponse(
+      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/history/'),
+    );
+    await form.getByRole('button', { name: 'Append correction' }).press('Enter');
+    const response = await written;
+    expect(response.status()).toBe(201);
+    const { event } = await response.json();
+    expect(event).toMatchObject({
+      kind: 'correction',
+      details: {
+        aspect: 'interpretation',
+        replacement: 'exploratory_only',
+        target_event_id: response.request().postDataJSON().target_event_id,
+      },
+    });
+    const replayLink = await history
+      .getByRole('link', { name: 'Replay this mission from the beginning' })
+      .getAttribute('href');
+    expect(replayLink).toContain('mission_history=' + mission.version_id);
+    await reviewer.close();
+    const returned = await reviewerContext.newPage();
+    await returned.goto(replayLink!);
+    const replay = returned.getByRole('region', { name: 'Mission decision history' });
+    await expect(
+      replay
+        .getByRole('listitem', { name: 'Training proposed', exact: true })
+        .filter({ hasText: proposal.grant_id }),
+    ).toBeVisible();
+    const correction = replay.getByRole('listitem', { name: 'Correction recorded', exact: true });
+    await correction.getByText('Evidence for Correction recorded', { exact: true }).click();
+    await expect(correction).toContainText(event.details.target_sha256);
+    await expect(correction).toContainText('Exploratory only');
+    await expect(replay).not.toContainText(privateNote);
+    await page.bringToFront();
+    await page.getByRole('button', { name: 'Open decision history' }).press('Enter');
+    const developerHistory = page.getByRole('region', { name: 'Mission decision history' });
+    await expect(
+      developerHistory.getByRole('listitem', { name: 'Correction recorded', exact: true }),
+    ).toBeVisible();
+    await expect(developerHistory.getByRole('button', { name: 'Correct this record' })).toHaveCount(
+      0,
+    );
+  } finally {
+    await reviewerContext.close();
   }
 });

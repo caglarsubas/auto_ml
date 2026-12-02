@@ -25,7 +25,7 @@ The grant endpoint remains `/api/projects/{project_id}/mission-contracts/{missio
 
 The project-authorized job detail at `GET /api/jobs/{job_id}/?project_id={project_id}` includes decision evidence in its events. The submission records the proposal, approval and execution version references. Later events identify the transition, its cause, its source, attempt number and elapsed wall time since submission. Worker claim, requeue after lease loss and successful publication record the supervision decision in force at that step. Successful native training also records the result and model fingerprints. Reserved runtime is an allowance. CPU time and monetary cost are unmeasured. An execution receipt carries no customer acceptance or production authority.
 
-For compatible API clients that omit proposal context, the server identifies the declaration as its source. Earlier grants and jobs retain the evidence they actually recorded. D26-T02 covers full historical replay, redaction and appended corrections across the supported mission workflow.
+For compatible API clients that omit proposal context, the server identifies the declaration as its source. Earlier grants and jobs retain the evidence they actually recorded. Authorized project members can now replay those records and inspect appended corrections in the [mission decision history](MISSION_DECISION_HISTORY.md).
 
 ## Qualification
 
