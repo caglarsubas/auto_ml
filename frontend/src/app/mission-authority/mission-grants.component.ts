@@ -14,9 +14,10 @@ import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { ActionRule, AuthorityVersion } from './mission-contracts';
+import { MissionJobEvidenceComponent } from './mission-job-evidence.component';
 
 type GrantType = 'exact' | 'bounded' | 'standing';
-type Decision = 'approve' | 'revoke' | 'check_in';
+type Decision = 'approve' | 'revoke' | 'check_in' | 'reject' | 'abandon';
 
 interface Grant {
   grant_id: string;
@@ -38,10 +39,30 @@ interface Grant {
   expires_at: string;
   supervision_until: string | null;
   can_approve: boolean;
+  can_reject?: boolean;
+  can_abandon?: boolean;
+  operation?: string;
+  publication_authority?: { actor_id: number };
+  proposal_context?: {
+    source: 'developer' | 'mission_declaration';
+    rationale: string;
+    expected_effect: string;
+    alternatives: string[];
+  };
+  proposal_evidence?: {
+    dataset_sha256: string;
+    prediction_contract_sha256: string;
+    training_sha256: string;
+    installation_policy_sha256: string;
+    project_policy_sha256: string;
+    resolution_sha256: string;
+    mode_origin: string;
+  };
+  decision_rationale?: string | null;
   can_check_in: boolean;
   can_revoke: boolean;
   can_execute: boolean;
-  jobs: { id: string; state: string; reason_code: string }[];
+  jobs: { id: string; revision: number; state: string; reason_code: string }[];
 }
 
 interface GrantDirectory {
@@ -61,7 +82,7 @@ interface PendingOperation {
 @Component({
   selector: 'app-mission-grants',
   standalone: true,
-  imports: [FormsModule, DatePipe, JsonPipe],
+  imports: [FormsModule, DatePipe, JsonPipe, MissionJobEvidenceComponent],
   templateUrl: './mission-grants.component.html',
   styleUrl: './mission-authority.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -76,6 +97,11 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
   type: GrantType = 'exact';
   uses: number | null = 1;
   minutes: number | null = 15;
+  rationale = '';
+  expectedEffect = '';
+  alternativesText = '';
+  decisionReason = '';
+  expandedJob = '';
   confirmed = false;
   busy = false;
   error = '';
@@ -96,6 +122,8 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     this.directory = this.grant = this.pending = undefined;
     this.error = this.notice = this.cursor = '';
     this.selectedId = undefined;
+    this.rationale = this.expectedEffect = this.alternativesText = '';
+    this.decisionReason = this.expandedJob = '';
     this.confirmed = this.busy = false;
     this.type = this.rule.mode === 'hotl' ? 'standing' : 'exact';
     this.uses = 1;
@@ -119,10 +147,38 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     return this.mission.data_binding?.training_options;
   }
 
+  get alternatives(): string[] {
+    return this.alternativesText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  get alternativesTooLong(): boolean {
+    return this.alternatives.some((line) => line.length > 500);
+  }
+
+  decisionLabel(operation?: string): string {
+    const labels: Record<string, string> = {
+      approve: 'approval',
+      reject: 'rejection',
+      abandon: 'withdrawal',
+      check_in: 'supervisor check-in',
+      revoke: 'revocation',
+    };
+    return labels[operation || ''] || 'this decision';
+  }
+
   get validProposal(): boolean {
     return (
       !!this.directory?.can_propose &&
       !!this.mission.receipt_sha256 &&
+      !!this.rationale.trim() &&
+      !!this.expectedEffect.trim() &&
+      this.rationale.trim().length <= 500 &&
+      this.expectedEffect.trim().length <= 500 &&
+      this.alternatives.length <= 5 &&
+      !this.alternativesTooLong &&
       this.minutes !== null &&
       Number.isInteger(this.minutes) &&
       this.minutes > 0 &&
@@ -159,6 +215,8 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
       pending: 'Awaiting independent approval',
       approved: 'Approved',
       revoked: 'Revoked',
+      rejected: 'Rejected',
+      abandoned: 'Withdrawn by proposer',
       expired: 'Expired',
       stale: 'Authority changed',
       response_overdue: 'Approval deadline passed',
@@ -168,6 +226,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
   }
 
   select(id: string): void {
+    this.decisionReason = this.expandedJob = '';
     this.selectedId = id;
     this.grant = this.directory?.grants.find((item) => item.grant_id === id);
     this.confirmed = false;
@@ -177,6 +236,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     if (this.busy || this.pending) return;
     this.request?.unsubscribe();
     this.reading = false;
+    this.decisionReason = this.expandedJob = '';
     this.cursor = cursor;
     this.selectedId = undefined;
     this.directory = this.grant = undefined;
@@ -206,8 +266,10 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
           if (
             grant?.receipt_sha256 !== this.grant?.receipt_sha256 ||
             grant?.status !== this.grant?.status
-          )
+          ) {
             this.confirmed = false;
+            this.decisionReason = '';
+          }
           this.directory = directory;
           this.grant = grant;
           this.selectedId = grant?.grant_id ?? this.selectedId;
@@ -230,6 +292,11 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
       request_id: crypto.randomUUID(),
       mission_receipt_sha256: this.mission.receipt_sha256,
       grant_type: this.type,
+      proposal_context: {
+        rationale: this.rationale.trim(),
+        expected_effect: this.expectedEffect.trim(),
+        alternatives: this.alternatives,
+      },
       max_uses: this.type === 'exact' ? 1 : this.uses,
       expires_at: new Date(Date.now() + this.minutes! * 60000).toISOString(),
     });
@@ -238,6 +305,10 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
   decide(operation: Decision): void {
     const g = this.grant;
     if (!g || this.busy || this.pending) return;
+    const reason = this.decisionReason.trim();
+    if (reason.length > 500) return;
+    if (operation === 'reject' && (!g.can_reject || !reason)) return;
+    if (operation === 'abandon' && (!g.can_abandon || !reason)) return;
     if (operation === 'approve' && (!this.confirmed || !g.can_approve)) return;
     if (operation === 'check_in' && !g.can_check_in) return;
     if (operation === 'revoke' && !g.can_revoke) return;
@@ -246,6 +317,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
       request_id: crypto.randomUUID(),
       grant_id: g.grant_id,
       expected_receipt_sha256: g.receipt_sha256,
+      ...(reason ? { decision_rationale: reason } : {}),
     });
   }
 
@@ -305,12 +377,18 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
         next: (receipt) => {
           this.busy = this.confirmed = false;
           this.pending = undefined;
-          if (action.operation === 'propose') this.cursor = '';
+          this.decisionReason = '';
+          if (action.operation === 'propose') {
+            this.cursor = this.rationale = this.expectedEffect = this.alternativesText = '';
+            this.expandedJob = '';
+          }
           if (receipt.grant_id) this.selectedId = receipt.grant_id;
           const messages = {
             propose: 'Proposal recorded. Independent approval is required.',
             approve: 'Approval recorded.',
             revoke: 'Revocation recorded.',
+            reject: 'Rejection recorded.',
+            abandon: 'Proposal withdrawal recorded.',
             check_in: 'Supervisor check-in recorded.',
             execute: 'Training job recorded. Job ID ' + receipt.id + '.',
           };

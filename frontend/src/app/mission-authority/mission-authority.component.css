@@ -70,15 +70,28 @@ fieldset {
 }
 dl {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
   gap: 0.25rem 1rem;
 }
 dd {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
+}
+
+textarea {
+  display: block;
+  box-sizing: border-box;
+  width: min(100%, 36rem);
+  padding: 0.5rem;
+  font: inherit;
+}
+dd ul {
+  margin: 0;
+  padding-inline-start: 1.25rem;
 }

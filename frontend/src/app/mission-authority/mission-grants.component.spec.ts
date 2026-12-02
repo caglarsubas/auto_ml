@@ -98,6 +98,9 @@ describe('Mission execution authority', () => {
   it('keeps an uncertain bounded proposal bound to the same expiry, scope and request', () => {
     http.expectOne(grantsUrl).flush(directory);
     component.type = 'bounded';
+    component.rationale = 'Check variability';
+    component.expectedEffect = 'Produce a fit';
+    component.alternativesText = 'Defer the experiment';
     component.uses = 5;
     component.propose();
     http.expectNone(grantsUrl);
@@ -109,11 +112,17 @@ describe('Mission execution authority', () => {
       request_id: jasmine.any(String),
       mission_receipt_sha256: 'saved',
       grant_type: 'bounded',
+      proposal_context: {
+        rationale: 'Check variability',
+        expected_effect: 'Produce a fit',
+        alternatives: ['Defer the experiment'],
+      },
       max_uses: 2,
       expires_at: jasmine.any(String),
     });
     first.flush({}, { status: 503, statusText: 'Unavailable' });
     component.uses = 3;
+    component.rationale = 'Changed after uncertain response';
     component.propose();
     component.refresh(true);
     http.expectNone(grantsUrl);
@@ -125,6 +134,75 @@ describe('Mission execution authority', () => {
     expect(component.grant?.grant_id).toBe('grant');
     expect(component.pending).toBeUndefined();
   });
+
+  it('requires an explicit rationale and effect; keeps absent alternatives empty', () => {
+    http.expectOne(grantsUrl).flush(directory);
+    component.rationale = '   ';
+    component.expectedEffect = 'Produce a reproducible fit.';
+    expect(component.validProposal).toBeFalse();
+    component.rationale = 'Assess the approved folds.';
+    component.alternativesText = '1\n2\n3\n4\n5\n6';
+    expect(component.validProposal).toBeFalse();
+    component.alternativesText = 'a'.repeat(501);
+    expect(component.validProposal).toBeFalse();
+    component.alternativesText = '';
+    component.propose();
+    const proposed = http.expectOne(grantsUrl);
+    expect(proposed.request.body.proposal_context).toEqual({
+      rationale: component.rationale,
+      expected_effect: component.expectedEffect,
+      alternatives: [],
+    });
+    proposed.flush(
+      { error: 'Current authority changed.' },
+      { status: 409, statusText: 'Conflict' },
+    );
+  });
+
+  for (const action of ['reject', 'abandon'] as const) {
+    it('binds ' + action + ' and the reason to the exact visible proposal', () => {
+      const allowed = {
+        ...grant,
+        can_reject: action === 'reject',
+        can_abandon: action === 'abandon',
+        can_approve: action === 'reject',
+      };
+      http.expectOne(grantsUrl).flush({ ...directory, grants: [allowed] });
+      component.decisionReason = '   ';
+      component.decide(action);
+      http.expectNone(grantsUrl);
+      component.decisionReason = 'Scope needs review.';
+      component.decide(action === 'reject' ? 'abandon' : 'reject');
+      http.expectNone(grantsUrl);
+      component.decide(action);
+      const request = http.expectOne(grantsUrl);
+      expect(request.request.body).toEqual({
+        operation: action,
+        expected_receipt_sha256: grant.receipt_sha256,
+        request_id: jasmine.any(String),
+        grant_id: grant.grant_id,
+        decision_rationale: 'Scope needs review.',
+      });
+      request.flush({ grant_id: grant.grant_id });
+      http.expectOne(grantsUrl).flush({
+        ...directory,
+        grants: [
+          {
+            ...grant,
+            operation: action,
+            publication_authority: { actor_id: 9 },
+            status: action === 'reject' ? 'rejected' : 'abandoned',
+            decision_rationale: 'Scope needs review.',
+            can_revoke: false,
+          },
+        ],
+      });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('Scope needs review.');
+      expect(fixture.nativeElement.textContent).toContain('account 9');
+      expect(component.decisionReason).toBe('');
+    });
+  }
 
   it('authorizes only the reviewed event and clears the confirmation after a new receipt', () => {
     const pending = { ...grant, can_approve: true };
@@ -198,14 +276,12 @@ describe('Mission execution authority', () => {
 
   it('renders the reservation-integrity reason and removes the launch control when authority cannot be verified', () => {
     const reason = 'The mission reservation history could not be verified.';
-    http
-      .expectOne(grantsUrl)
-      .flush({
-        ...directory,
-        grants: [
-          { ...grant, status: 'approved', grant_sha256: 'approval', reason, can_execute: false },
-        ],
-      });
+    http.expectOne(grantsUrl).flush({
+      ...directory,
+      grants: [
+        { ...grant, status: 'approved', grant_sha256: 'approval', reason, can_execute: false },
+      ],
+    });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(reason);
     const buttons = Array.from<HTMLButtonElement>(fixture.nativeElement.querySelectorAll('button'));

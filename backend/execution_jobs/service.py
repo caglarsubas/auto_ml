@@ -24,7 +24,7 @@ from deployment.evidence import parse_metadata, verify_bundle
 from deployment.reviews import digest, lock_authority
 from deployment.scoring_receipts import require_digest
 from execution_jobs.models import QueueLock, NativeJob, JobEvent
-from execution_jobs import csv_scoring, training_search, training_scoring, native_assessment, legacy_execution, mission_execution
+from execution_jobs import csv_scoring, training_search, training_scoring, native_assessment, legacy_execution, mission_execution, mission_journal
 from modeling.execution_artifacts import projection_lock
 
 ACTIVE = {"running", "cancel_requested"}
@@ -104,7 +104,7 @@ def runtime(kind=KIND):
                      "access_control/project_http.py"):
             result["sources"][name] = hashlib.sha256((Path(settings.BASE_DIR) / name).read_bytes()).hexdigest()
     if kind == training_search.KIND:
-        for name in ("execution_jobs/mission_execution.py", "access_control/mission_grants.py",
+        for name in ("execution_jobs/mission_execution.py", "execution_jobs/mission_journal.py", "access_control/mission_grants.py",
                      "access_control/mission_records.py", "access_control/mission_contracts.py"):
             result["sources"][name] = hashlib.sha256((Path(settings.BASE_DIR) / name).read_bytes()).hexdigest()
     if kind == native_assessment.KIND:
@@ -160,14 +160,19 @@ def locked(*, write=False):
                     cursor.execute("SELECT set_config('lock_timeout', %s, true)", [previous_lock_timeout])
 
 
-def record(job, kind, *, actor=None, detail=None, update_fields=None):
+def record(job, kind, *, actor=None, detail=None, update_fields=None, source="native_worker", admission=None, live_grant=None):
+    evidence = {"detail": detail or {}}
+    if mission_journal.enrolled(job) and kind != mission_execution.RESERVATION:
+        now = timezone.now()
+        evidence = {"detail": mission_journal.transition(job, kind, detail or {}, actor, source, now, admission, live_grant),
+                    "created_at": now}
     job.revision += 1
     JobEvent.objects.create(
         job=job,
         revision=job.revision,
         event_type=kind,
         actor_snapshot=actor_snapshot(actor) if actor else {},
-        detail=detail or {},
+        **evidence,
     )
     if update_fields is None:
         job.save()
@@ -354,6 +359,8 @@ def _saved_kind(job):
 
 
 def serialize(job, *, replayed=False):
+    events = list(job.events.all())
+    mission_journal.check_readback(job, events)
     result = job.result
     scores = result.get("scores") if isinstance(result, dict) else None
     if _saved_kind(job) in (csv_scoring.KIND, training_scoring.KIND) and isinstance(scores, list) and len(scores) > 500:
@@ -387,7 +394,7 @@ def serialize(job, *, replayed=False):
                 "detail": e.detail,
                 "created_at": e.created_at.isoformat(),
             }
-            for e in job.events.all()
+            for e in events
         ],
     }
 
@@ -513,7 +520,7 @@ def cancel(actor, identifier, data):
     if data != {"action": "cancel"}:
         raise ValueError("Supply exactly action: cancel.")
     with locked():
-        job = NativeJob.objects.select_for_update().get(pk=identifier)
+        job = mission_execution.jobs_with_enrollment().select_for_update().get(pk=identifier)
         current = lock_authority(actor, job.dataset_id, None)
         saved_actor = job.authority.get("actor_id") if isinstance(job.authority, dict) else None
         if type(saved_actor) is not int or saved_actor <= 0 or actor.pk != saved_actor or current["role"] not in {"developer", "reviewer"}:
@@ -523,17 +530,17 @@ def cancel(actor, identifier, data):
             job.reason_code = "actor_cancelled"
             if job.state == "cancelled":
                 job.finished_at = timezone.now()
-            record(job, job.state, actor=actor, update_fields=["state", "reason_code", "finished_at", "revision"])
+            record(job, job.state, actor=actor, source="developer", update_fields=["state", "reason_code", "finished_at", "revision"])
         return authorized_receipt(job, read_authority(actor, job))
 
 
-def close(job, state, reason, *, metadata_only=False):
+def close(job, state, reason, *, metadata_only=False, source="native_worker", live_grant=None):
     job.state, job.reason_code, job.finished_at = state, reason, timezone.now()
     job.lease_token = job.lease_until = None
     fields = ["state", "reason_code", "finished_at", "lease_token", "lease_until", "revision"]
     if not metadata_only:
         fields += ["result", "result_sha256"]
-    record(job, state, detail={"reason_code": reason}, update_fields=fields)
+    record(job, state, source=source, live_grant=live_grant, detail={"reason_code": reason}, update_fields=fields)
 
 
 def claim(identifier):
@@ -591,7 +598,7 @@ def claim(identifier):
         fields = ["state", "lease_token", "lease_until", "attempts", "revision"]
         if grant and job.attempts == 1:
             fields.append("expires_at")
-        record(job, "started", detail={"attempt": job.attempts}, update_fields=fields)
+        record(job, "started", live_grant=grant, detail={"attempt": job.attempts}, update_fields=fields)
         return job, job.lease_token
 
 
@@ -747,8 +754,25 @@ def finish(identifier, token, state, reason="", result=None, *, deadline=None):
             except JobConflict as exc:
                 close(job, "blocked", exc.code, metadata_only=True)
                 return
+        if grant and state == "succeeded":
+            # The journal write itself can outlast the approved supervision or
+            # resource window. Roll back the candidate and success event together.
+            lease_until = job.lease_until
+            try:
+                with transaction.atomic():
+                    job.result, job.result_sha256 = prepared_result, prepared_digest
+                    close(job, state, reason, live_grant=grant)
+                    mission_execution.check_clock(grant)
+                    now = timezone.now()
+                    if now >= lease_until or now >= job.expires_at or (deadline is not None and time.monotonic() >= deadline):
+                        raise JobConflict("job_time_budget_exceeded")
+            except JobConflict as exc:
+                job.refresh_from_db()
+                if _owns_live_lease(job, token, timezone.now()):
+                    close(job, "blocked", exc.code, metadata_only=True)
+            return
         job.result, job.result_sha256 = prepared_result, prepared_digest
-        close(job, state, reason)
+        close(job, state, reason, live_grant=grant)
 
 
 def execute(identifier):
@@ -860,23 +884,23 @@ def reconcile():
         for job in jobs.select_for_update().filter(state__in=ACTIVE, lease_until__lte=now):
             if job.state == "cancel_requested":
                 reason = "mission_grant_revoked" if job.reason_code == "mission_grant_revoked" else "actor_cancelled_after_lease"
-                close(job, "cancelled", reason, metadata_only=True)
+                close(job, "cancelled", reason, metadata_only=True, source="queue_recovery")
             elif job.attempts >= LIMITS["attempts"] or job.expires_at <= now:
-                close(job, "failed", "job_attempts_exhausted", metadata_only=True)
+                close(job, "failed", "job_attempts_exhausted", metadata_only=True, source="queue_recovery")
             else:
                 try:
-                    mission_execution.recheck_recovery(job)
+                    grant = mission_execution.recheck_recovery(job)
                 except (projects.ProjectDenied, ObjectDoesNotExist):
-                    close(job, "blocked", "job_authority_changed", metadata_only=True)
+                    close(job, "blocked", "job_authority_changed", metadata_only=True, source="queue_recovery")
                     continue
                 except JobConflict as exc:
-                    close(job, "blocked", exc.code, metadata_only=True)
+                    close(job, "blocked", exc.code, metadata_only=True, source="queue_recovery")
                     continue
                 job.state, job.lease_token, job.lease_until, job.next_dispatch = "queued", None, None, now
-                record(job, "requeued", detail={"reason_code": "worker_lease_expired"},
+                record(job, "requeued", source="queue_recovery", live_grant=grant, detail={"reason_code": "worker_lease_expired"},
                        update_fields=["state", "lease_token", "lease_until", "next_dispatch", "revision"])
         for job in jobs.select_for_update().filter(state="queued", expires_at__lte=now):
-            close(job, "failed", "job_expired", metadata_only=True)
+            close(job, "failed", "job_expired", metadata_only=True, source="queue_recovery")
         return list(
             NativeJob.objects.filter(state="queued", next_dispatch__lte=now)
             .order_by("created_at", "pk")

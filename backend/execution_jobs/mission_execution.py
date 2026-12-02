@@ -260,10 +260,10 @@ def recheck_recovery(job):
         if not isinstance(job.specification, dict) or job.specification.get("kind") != training_search.KIND:
             raise _conflict("mission_reservation_changed")
         lock_policy(job.dataset_id)
-        recheck(job, lock=True)
+        return recheck(job, lock=True)
 
 
-def intervene(project_id, grant_id, actor):
+def intervene(project_id, grant_id, actor, receipt=None):
     """Caller holds queue and policy locks. Noninterruptible fits cannot publish afterward."""
     from execution_jobs import service
 
@@ -273,5 +273,9 @@ def intervene(project_id, grant_id, actor):
         job.reason_code = "mission_grant_revoked"
         if job.state == "cancelled":
             job.finished_at = timezone.now()
-        service.record(job, job.state, actor=actor, detail={"reason_code": job.reason_code},
+        detail = {"reason_code": job.reason_code}
+        if receipt is not None:
+            detail.update(intervention_id=receipt["version_id"], intervention_sha256=receipt["receipt_sha256"])
+        job.mission_enrolled = True
+        service.record(job, job.state, actor=actor, source="project_member", detail=detail,
                        update_fields=["state", "reason_code", "finished_at", "revision"])

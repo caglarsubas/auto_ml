@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated": "2026-12-01",
+  "updated": "2026-12-02",
   "baseline_commit": "dac05741",
   "vision": "Build a developer-first, declarative tabular-ML platform that executes bounded modeling missions through specialized workers and independent confirmers. Accepted business and oversight declarations govern execution; every consequential decision and model carries attributable, reproducible evidence. Credit risk is first; classification and regression remain reusable.",
   "direction": [
@@ -1391,8 +1391,11 @@
         "Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR08",
         "Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR09"
       ],
-      "status": "planned",
-      "evidence": []
+      "status": "in_progress",
+      "evidence": [
+        "[Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)"
+      ],
+      "progress": "P193 binds each enrolled native training job to its saved proposal and authorizing decision. Grant dispositions, worker transitions and terminal evidence commit with their corresponding state. D26-T02 covers complete authorized replay, redaction and appended corrections."
     }
   ],
   "research_sources": [
@@ -2329,6 +2332,10 @@
     {
       "date": "2026-12-01",
       "change": "P192 completes D18-T02 on the native development training profile. Across 66 tasks, done rises from 31 to 32 (47.0% to 48.5%), open falls from 29 to 28 (43.9% to 42.4%) and six remain blocked (9.1%). D26-T01 and D17-T01 remain ready."
+    },
+    {
+      "date": "2026-12-02",
+      "change": "P193 completes D26-T01 for governed native development training. Across 66 tasks, done rises from 32 to 33 (48.5% to 50.0%), open falls from 28 to 27 (42.4% to 40.9%), and six remain blocked (9.1%). D19-T01 and D26-T02 become ready. D26 is in progress."
     }
   ],
   "implementation_packets": [
@@ -5730,6 +5737,21 @@
         "[Mission grant execution and qualification](MISSION_GRANT_EXECUTION.md)"
       ],
       "remaining": "D19 covers broader mission orchestration, D26 covers consequential decision history, and each additional executable adapter needs its own qualification."
+    },
+    {
+      "id": "P193",
+      "kind": "product_implementation",
+      "title": "Record mission proposals, decisions and job transitions atomically",
+      "items": [
+        "D26"
+      ],
+      "owner": "Backend/Security/Product/Independent Review",
+      "status": "tested",
+      "description": "Record why a native training action was proposed, the alternatives the developer considered, the decision that authorized or declined it, and the actual outcome. Persist the evidence and its state change in the same database transaction.",
+      "evidence": [
+        "[Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)"
+      ],
+      "remaining": "D26-T02 owns full history replay, redaction and appended corrections. D19 and D21 cover broader mission orchestration and live supervision."
     }
   ],
   "release_qualification": {
@@ -5947,8 +5969,8 @@
   ],
   "progress_baseline": {
     "schema": "roadmap_progress_baseline_v1",
-    "packet": "P191",
-    "source_commit": "44a0d4978419dbe7d5cf1d6e263e99fa0072e147",
+    "packet": "P192",
+    "source_commit": "0819e6188c7bad3ac3bf37c1483e60117d68e0b3",
     "outcomes": {
       "total": 26,
       "counts": {
@@ -5958,9 +5980,9 @@
       }
     },
     "packets": {
-      "total": 191,
+      "total": 192,
       "counts": {
-        "done": 190,
+        "done": 191,
         "open": 0,
         "blocked": 1
       }
@@ -7800,7 +7822,7 @@
         ],
         "priority": "P1",
         "owner": "Backend/Security/Product/Independent Review",
-        "phase": "queued",
+        "phase": "done",
         "dependencies": [
           "D18-T01",
           "D04-T01",
@@ -7812,8 +7834,12 @@
           "Audit-store failure blocks consequential transitions; rejected/failed/abandoned actions remain recorded."
         ],
         "blockers": [],
-        "evidence": [],
-        "packet_refs": [],
+        "evidence": [
+          "[Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)"
+        ],
+        "packet_refs": [
+          "P193"
+        ],
         "order": 65,
         "basis": "Remaining acceptance scope from D26; existing tested foundation is reused, not rebuilt."
       },
@@ -7843,16 +7869,16 @@
     ],
     "baseline": {
       "schema": "roadmap_backlog_baseline_v1",
-      "label": "Before P192 revocable mission grants",
-      "recorded_on": "2026-12-01",
-      "inventory_source_commit": "44a0d4978419dbe7d5cf1d6e263e99fa0072e147",
+      "label": "Before P193 atomic mission decisions",
+      "recorded_on": "2026-12-02",
+      "inventory_source_commit": "0819e6188c7bad3ac3bf37c1483e60117d68e0b3",
       "total": 66,
       "counts": {
-        "ready": 3,
+        "ready": 2,
         "in_progress": 0,
         "waiting": 26,
         "blocked": 6,
-        "done": 31
+        "done": 32
       }
     },
     "baseline_history": [
@@ -8274,6 +8300,20 @@
           "waiting": 28,
           "blocked": 6,
           "done": 30
+        }
+      },
+      {
+        "schema": "roadmap_backlog_baseline_v1",
+        "label": "Before P192 revocable mission grants",
+        "recorded_on": "2026-12-01",
+        "inventory_source_commit": "44a0d4978419dbe7d5cf1d6e263e99fa0072e147",
+        "total": 66,
+        "counts": {
+          "ready": 3,
+          "in_progress": 0,
+          "waiting": 26,
+          "blocked": 6,
+          "done": 31
         }
       }
     ]

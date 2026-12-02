@@ -58,9 +58,6 @@ async function fill(page: Page, regression = false) {
   await page.getByLabel('I confirm every selected predictor', { exact: false }).check();
 }
 async function preview(page: Page) {
-  const prepared = page.waitForResponse(
-    (r) => r.url().includes('/training-input/') && r.request().method() === 'POST',
-  );
   await expect(
     page.getByRole('button', { name: 'Prepare training preview', exact: true }),
   ).toBeEnabled();
@@ -68,6 +65,9 @@ async function preview(page: Page) {
   await expect(
     page.getByRole('button', { name: 'Prepare training preview', exact: true }),
   ).toBeFocused();
+  const prepared = page.waitForResponse(
+    (r) => r.url().includes('/training-input/') && r.request().method() === 'POST',
+  );
   await page.keyboard.press('Enter');
   const response = await prepared;
   expect(response.status()).toBe(200);
@@ -341,72 +341,104 @@ test('a developer records a one-action mission before training and a reviewer ca
   }
 });
 
+type MissionGrantType = 'exact' | 'bounded' | 'standing';
+
+async function recordMission(page: Page, type: MissionGrantType, objective: string) {
+  await signIn(page);
+  await open(page, 'Training binary.csv');
+  await fill(page);
+  await page.getByLabel('Business objective', { exact: true }).fill(objective);
+  const { receipt: previewReceipt, options } = await preview(page);
+  const form = page.getByRole('region', { name: 'Training mission contract' });
+  await form.getByRole('button', { name: 'Prepare mission contract' }).click();
+  if (type === 'standing') await form.getByLabel('Training oversight').selectOption('hotl');
+  if (type !== 'exact') await form.getByLabel('Maximum training actions').fill('2');
+  const recorded = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/mission-contracts/'),
+  );
+  await form.getByRole('button', { name: 'Save training mission contract' }).click();
+  const missionResponse = await recorded;
+  expect(missionResponse.status()).toBe(201);
+  const mission = await missionResponse.json();
+  expect(mission.document.training_sha256).toBe(previewReceipt.training_sha256);
+  expect(mission.data_binding.training_options).toEqual(options);
+  await expect(page.getByRole('button', { name: 'Queue reviewed training search' })).toBeDisabled();
+  await form.getByRole('button', { name: 'Open this mission’s authority' }).click();
+  await expect(page.getByRole('button', { name: 'Close mission authority' })).toBeFocused();
+  return { mission, options };
+}
+async function inspect(as: Page, missionId: string) {
+  await as.getByRole('button', { name: 'Inspect mission authority' }).click();
+  await as.getByLabel('Policy or saved mission').selectOption(missionId);
+  return as.getByRole('region', { name: 'Training execution authority' });
+}
+const nextDecision = (as: Page, operation: string) =>
+  as.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' &&
+      r.url().endsWith('/grants/') &&
+      r.request().postDataJSON().operation === operation,
+  );
+
+async function proposeGrant(page: Page, type: MissionGrantType, rationale: string) {
+  const maker = page.getByRole('region', { name: 'Training execution authority' });
+  if (!(await maker.getByLabel('Why is this training needed?').isVisible())) {
+    await maker.getByText('Propose training authority', { exact: true }).click();
+  }
+  if (type === 'bounded') await maker.getByLabel('Authority requested').selectOption('bounded');
+  if (type !== 'exact') await maker.getByLabel('Maximum uses').fill('2');
+
+  await maker.getByLabel('Why is this training needed?').fill(rationale);
+  await maker
+    .getByLabel('What do you expect this run to produce?')
+    .fill('Produce a reproducible synthetic development fit.');
+  await maker
+    .getByLabel('Alternatives you considered')
+    .fill('Keep the current model and defer this fit.');
+  const requested = nextDecision(page, 'propose');
+  await maker.getByRole('button', { name: 'Request independent approval' }).press('Enter');
+  const proposalResponse = await requested;
+  expect(proposalResponse.ok()).toBe(true);
+  const proposal = await proposalResponse.json();
+  expect(proposal).toMatchObject({
+    grant_type: type,
+    status: 'pending',
+    can_approve: false,
+    proposal_context: {
+      source: 'developer',
+      rationale,
+      expected_effect: 'Produce a reproducible synthetic development fit.',
+      alternatives: ['Keep the current model and defer this fit.'],
+    },
+  });
+  await expect(maker.getByRole('heading', { name: /Awaiting independent approval/ })).toBeVisible();
+  await expect(maker.getByRole('button', { name: /Queue training under/ })).toHaveCount(0);
+
+  return { maker, proposal };
+}
 for (const type of ['exact', 'bounded', 'standing'] as const) {
   test(`mission ${type} authority requires independent review before training`, async ({
     page,
     browser,
     baseURL,
   }) => {
-    await signIn(page);
-    await open(page, 'Training binary.csv');
-    await fill(page);
-    await page
-      .getByLabel('Business objective', { exact: true })
-      .fill('Review synthetic training under a ' + type + ' mission grant');
-    const { receipt: previewReceipt, options } = await preview(page);
-    const form = page.getByRole('region', { name: 'Training mission contract' });
-    await form.getByRole('button', { name: 'Prepare mission contract' }).click();
-    if (type === 'standing') await form.getByLabel('Training oversight').selectOption('hotl');
-    if (type !== 'exact') await form.getByLabel('Maximum training actions').fill('2');
-    const recorded = page.waitForResponse(
-      (r) => r.request().method() === 'POST' && r.url().endsWith('/mission-contracts/'),
+    const rationale = 'Compare the saved synthetic ' + type + ' plan on development folds.';
+    const { mission, options } = await recordMission(
+      page,
+      type,
+      'Review synthetic training under a ' + type + ' mission grant',
     );
-    await form.getByRole('button', { name: 'Save training mission contract' }).click();
-    const missionResponse = await recorded;
-    expect(missionResponse.status()).toBe(201);
-    const mission = await missionResponse.json();
-    expect(mission.document.training_sha256).toBe(previewReceipt.training_sha256);
-    expect(mission.data_binding.training_options).toEqual(options);
-    await expect(
-      page.getByRole('button', { name: 'Queue reviewed training search' }),
-    ).toBeDisabled();
-    await form.getByRole('button', { name: 'Open this mission’s authority' }).click();
-    await expect(page.getByRole('button', { name: 'Close mission authority' })).toBeFocused();
-
-    async function inspect(as: Page) {
-      await as.getByRole('button', { name: 'Inspect mission authority' }).click();
-      await as.getByLabel('Policy or saved mission').selectOption(mission.version_id);
-      return as.getByRole('region', { name: 'Training execution authority' });
-    }
-    const nextDecision = (as: Page, operation: string) =>
-      as.waitForResponse(
-        (r) =>
-          r.request().method() === 'POST' &&
-          r.url().endsWith('/grants/') &&
-          r.request().postDataJSON().operation === operation,
-      );
-
-    const maker = page.getByRole('region', { name: 'Training execution authority' });
-    await maker.getByText('Propose training authority', { exact: true }).click();
-    if (type === 'bounded') await maker.getByLabel('Authority requested').selectOption('bounded');
-    if (type !== 'exact') await maker.getByLabel('Maximum uses').fill('2');
-    const requested = nextDecision(page, 'propose');
-    await maker.getByRole('button', { name: 'Request independent approval' }).press('Enter');
-    const proposalResponse = await requested;
-    expect(proposalResponse.ok()).toBe(true);
-    const proposal = await proposalResponse.json();
-    expect(proposal).toMatchObject({ grant_type: type, status: 'pending', can_approve: false });
-    await expect(
-      maker.getByRole('heading', { name: /Awaiting independent approval/ }),
-    ).toBeVisible();
-    await expect(maker.getByRole('button', { name: /Queue training under/ })).toHaveCount(0);
-
+    const { maker, proposal } = await proposeGrant(page, type, rationale);
     const context = await browser.newContext({ baseURL });
     try {
       const reviewer = await context.newPage();
       await signIn(reviewer, '-training-reviewer');
-      const oversight = await inspect(reviewer);
+      const oversight = await inspect(reviewer, mission.version_id);
       await oversight.getByLabel('Proposal or grant').selectOption(proposal.grant_id);
+      await expect(oversight.getByText(rationale, { exact: true })).toBeVisible();
+      await expect(
+        oversight.getByText('Keep the current model and defer this fit.', { exact: true }),
+      ).toBeVisible();
       await oversight.getByText('Grant evidence and bindings').click();
       await expect(oversight).toContainText(mission.receipt_sha256);
       await expect(oversight).toContainText(proposal.receipt_sha256);
@@ -415,6 +447,9 @@ for (const type of ['exact', 'bounded', 'standing'] as const) {
           type === 'standing' ? 'Issue supervised standing grant' : 'Approve training authority',
       });
       await expect(approve).toBeDisabled();
+      await oversight
+        .getByLabel('Decision reason', { exact: true })
+        .fill('The pinned development scope and budget are suitable for this exercise.');
       await oversight.getByLabel('I have reviewed this mission').check();
       await expect(approve).toBeEnabled();
       const approval = nextDecision(reviewer, 'approve');
@@ -427,6 +462,9 @@ for (const type of ['exact', 'bounded', 'standing'] as const) {
       const grant = await approvalResponse.json();
       expect(grant.approved_by_actor_id).not.toEqual(grant.issued_to_actor_id);
       expect(grant.grant_sha256).toBe(grant.receipt_sha256);
+      expect(grant.decision_rationale).toBe(
+        'The pinned development scope and budget are suitable for this exercise.',
+      );
       await expect(oversight.getByRole('button', { name: /Queue training under/ })).toHaveCount(0);
       if (type === 'standing') {
         await expect(
@@ -483,6 +521,39 @@ for (const type of ['exact', 'bounded', 'standing'] as const) {
         await expect(history.getByRole('row', { name: new RegExp(job.id) })).toContainText(
           'succeeded',
         );
+        if (type === 'exact') {
+          const readback = page.waitForResponse(
+            (r) =>
+              r.request().method() === 'GET' &&
+              new URL(r.url()).pathname.endsWith('/jobs/' + job.id + '/'),
+          );
+          await history
+            .getByRole('row', { name: new RegExp(job.id) })
+            .getByRole('button', { name: 'View evidence' })
+            .click();
+          const evidence = maker.getByRole('region', {
+            name: 'Decision evidence for job ' + job.id,
+          });
+          const receipt = await (await readback).json();
+          const terminal = receipt.events.find(
+            (event: { detail: { decision?: { state: string } } }) =>
+              event.detail.decision?.state === 'succeeded',
+          );
+          expect(terminal.detail.decision).toMatchObject({
+            proposal_sha256: proposal.receipt_sha256,
+            approval_sha256: grant.grant_sha256,
+            proposal_actor_id: proposal.issued_to_actor_id,
+            approving_actor_id: grant.approved_by_actor_id,
+            result_sha256: receipt.result_sha256,
+          });
+          await evidence
+            .getByText('Evidence for revision ' + terminal.revision, { exact: true })
+            .click();
+          await expect(evidence.getByText(receipt.result_sha256, { exact: true })).toBeVisible();
+          await expect(
+            evidence.getByText('Development candidate published', { exact: true }),
+          ).toBeVisible();
+        }
         return job.id;
       }
       const firstJob = await queueAndVerify();
@@ -509,3 +580,70 @@ for (const type of ['exact', 'bounded', 'standing'] as const) {
     }
   });
 }
+
+test('a reviewer rejects a training proposal and the developer withdraws a separate proposal without dispatch', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { mission } = await recordMission(
+    page,
+    'exact',
+    'Verify independent negative decisions without execution.',
+  );
+  const { maker, proposal } = await proposeGrant(
+    page,
+    'exact',
+    'Review an unexecuted synthetic fit.',
+  );
+  const context = await browser.newContext({ baseURL });
+  try {
+    const reviewer = await context.newPage();
+    await signIn(reviewer, '-training-reviewer');
+    const oversight = await inspect(reviewer, mission.version_id);
+    await oversight.getByLabel('Proposal or grant').selectOption(proposal.grant_id);
+    const reject = oversight.getByRole('button', { name: 'Reject proposal' });
+    await expect(reject).toBeDisabled();
+    const declineReason = 'The proposed fit needs a narrower development scope.';
+    await oversight.getByLabel('Decision reason', { exact: true }).fill(declineReason);
+    const rejected = nextDecision(reviewer, 'reject');
+    await reject.click();
+    const refusal = await (await rejected).json();
+    expect(refusal).toMatchObject({
+      status: 'rejected',
+      decision_rationale: declineReason,
+      jobs: [],
+    });
+    await expect(oversight.getByRole('heading', { name: /Rejected/ })).toBeVisible();
+    await page.bringToFront();
+    await maker.getByRole('button', { name: 'Refresh grant status' }).click();
+    await expect(maker.getByRole('heading', { name: /Rejected/ })).toBeVisible();
+    await expect(maker).toContainText(declineReason);
+    const { proposal: other } = await proposeGrant(
+      page,
+      'exact',
+      'Request review of the separately scoped follow-up.',
+    );
+    expect(other.grant_id).not.toBe(proposal.grant_id);
+    expect(other.can_abandon).toBe(true);
+    const withdraw = maker.getByRole('button', { name: 'Withdraw proposal' });
+    await expect(withdraw).toBeDisabled();
+    const withdrawalReason = 'Defer training until the scope is revised.';
+    await maker.getByLabel('Decision reason', { exact: true }).fill(withdrawalReason);
+    const abandoned = nextDecision(page, 'abandon');
+    await withdraw.click();
+    const disposition = await (await abandoned).json();
+    expect(disposition).toMatchObject({
+      status: 'abandoned',
+      decision_rationale: withdrawalReason,
+      jobs: [],
+    });
+    await expect(maker.getByRole('heading', { name: /Withdrawn by proposer/ })).toBeVisible();
+    await expect(maker).toContainText(withdrawalReason);
+    await expect(
+      maker.getByRole('button', { name: 'Queue training under this grant' }),
+    ).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});

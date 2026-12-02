@@ -16,6 +16,7 @@ from deployment.scoring_receipts import require_digest
 GRANT = "mission_grant"
 PROPOSE = {"operation", "request_id", "mission_receipt_sha256", "grant_type", "max_uses", "expires_at"}
 DECIDE = {"operation", "request_id", "grant_id", "expected_receipt_sha256"}
+FINAL_OPERATIONS = {"reject": "rejected", "abandon": "abandoned", "revoke": "revoked"}
 MAX_VALIDITY = timedelta(days=1)
 RULE_KEY = ("modeling", "train")
 Conflict = records.ContractConflict
@@ -96,12 +97,19 @@ def _revisions(actor_ids):
 
 def _eligibility(receipt, mission_issue, now):
     # All business decisions use server time, including the final publication gate.
-    if receipt["operation"] == "revoke":
-        return "revoked", "The grant was revoked."
+    op = receipt["operation"]
+    if op in FINAL_OPERATIONS:
+        return FINAL_OPERATIONS[op], {
+            "reject": "An independent reviewer rejected the proposal.",
+            "abandon": "The proposing developer abandoned the proposal.",
+            "revoke": "The grant was revoked.",
+        }[op]
     if now >= _time(receipt["expires_at"]):
         return "expired", "The grant expired."
     if mission_issue:
         return "stale", mission_issue
+    if not receipt.get("proposal_context") or not receipt.get("proposal_evidence"):
+        return "stale", "This historical proposal lacks a recorded decision context. Record a fresh proposal."
     member = receipt["approved_by_actor_id"]
     epochs = _revisions([receipt["issued_to_actor_id"], member])
     if epochs.get(receipt["issued_to_actor_id"]) != receipt["proposer_epoch"]:
@@ -139,10 +147,79 @@ def _approved_sha(receipt):
     return receipt["receipt_sha256"] if receipt["operation"] == "approve" else receipt["approval_sha256"]
 
 
-def _state(receipt, scope, issue):
+def _verified_decision(prior, mission):
+    """Check the original proposal and approval independently of the last supervisor event."""
+    approved_sha = _approved_sha(prior)
+    stream = "grant:" + prior["grant_id"]
+    rows = MissionContractVersion.objects.select_related("event").filter(
+        stream=stream, event__project_id=prior["project_id"], receipt_sha256__in=(prior["proposal_sha256"], approved_sha),
+    )
+    versions = {row.receipt_sha256: records._read(row) for row in rows}
+    proposal = versions.get(prior["proposal_sha256"])
+    approval = versions.get(approved_sha)
+    if not proposal or not approval:
+        raise Conflict("The original proposal or independent approval is unavailable.")
+    declaration = _proposal_evidence(mission, _rule(mission))
+    if (proposal["operation"] != "propose" or proposal["sequence"] != 1 or proposal["version_id"] != prior["grant_id"]
+            or not proposal.get("proposal_context") or proposal.get("proposal_evidence") != declaration
+            or proposal["publication_authority"]["actor_id"] != mission["publication_authority"]["actor_id"]
+            or approval["operation"] != "approve" or approval["sequence"] != 2
+            or approval["previous_receipt_sha256"] != proposal["receipt_sha256"]
+            or approval["proposal_sha256"] != proposal["receipt_sha256"]
+            or approval["publication_authority"]["actor_id"] != prior["approved_by_actor_id"]
+            or approval["publication_authority"]["role"] not in proposal["oversight_roles"]
+            or approval["publication_authority"]["actor_id"] == proposal["issued_to_actor_id"]):
+        raise Conflict("The proposal, independent approval and mission evidence disagree.")
+    scope_fields = ("grant_id", "project_id", "mission_version_id", "mission_receipt_sha256", "proposal_context",
+                    "proposal_evidence", "grant_type", "mode", "stage", "action", "partitions", "oversight_roles",
+                    "issued_to_actor_id", "proposer_epoch", "max_uses", "max_actions", "max_runtime_seconds",
+                    "max_parallel_jobs", "runtime_seconds", "exact_job_id", "expires_at", "respond_by",
+                    "dataset_id", "dataset_sha256", "training_sha256", "prediction_contract_sha256", "resolution_sha256")
+    if any(proposal[key] != item.get(key) for item in (approval, prior) for key in scope_fields):
+        raise Conflict("The authorized scope differs from its original proposal.")
+    return {"proposal_id": proposal["version_id"], "proposal_sha256": proposal["receipt_sha256"],
+            "approval_id": approval["version_id"], "approval_sha256": approved_sha,
+            "proposal_actor_id": proposal["publication_authority"]["actor_id"],
+            "approving_actor_id": approval["publication_authority"]["actor_id"],
+            "approving_role": approval["publication_authority"]["role"], "mode": proposal["mode"],
+            "mission_version_id": mission["version_id"], "mission_receipt_sha256": mission["receipt_sha256"],
+            **{k: declaration[k] for k in ("installation_policy_sha256", "project_policy_sha256", "resolution_sha256",
+                                            "runtime_sha256")},
+            "grant_event_operation": prior["operation"],
+            "supervision_event_id": prior["version_id"], "supervision_event_sha256": prior["receipt_sha256"]}
+
+
+def execution_decision(grant):
+    """Read the redacted source references verified by execution_grant for this action."""
+    return grant["decision_context"]
+
+
+def refused_execution_grant(grant_id, grant_sha256, actor_id, project_id, dataset_id):
+    """Recover the original authority solely to attribute an already-refused native request."""
+    try:
+        prior = _head(project_id, _uuid(str(grant_id)))
+        if (prior["issued_to_actor_id"] != actor_id or prior["dataset_id"] != dataset_id
+                or require_digest(grant_sha256) != _approved_sha(prior)):
+            return None
+        mission = _mission(project_id, prior["mission_version_id"])
+        context = _verified_decision(prior, mission)
+    except (MissionContractVersion.DoesNotExist, Conflict, ValueError):
+        return None
+    fields = ("grant_id", "stage", "action", "dataset_sha256", "training_sha256", "prediction_contract_sha256", "runtime_seconds")
+    return {**{key: prior[key] for key in fields}, "decision_context": context}
+
+
+def _state(receipt, scope, issue, mission, *, publishing=False):
     from execution_jobs.mission_execution import grant_usage
 
     status, reason = _eligibility(receipt, issue, timezone.now())
+    if status == "approved":
+        try:
+            _verified_decision(receipt, mission)
+        except Conflict as exc:
+            if publishing:
+                raise
+            status, reason = "stale", str(exc)
     owner = scope["actor_id"] == receipt["issued_to_actor_id"]
     supervisor = scope["actor_id"] == receipt["approved_by_actor_id"]
     eligible = not owner and scope["role"] in receipt["oversight_roles"]
@@ -152,6 +229,8 @@ def _state(receipt, scope, issue):
         receipt["max_actions"] - usage["mission_used"],
         (receipt["max_runtime_seconds"] - usage["mission_reserved_seconds"]) // receipt["runtime_seconds"],
     )
+    if status not in {"approved", "pending"}:
+        remaining = 0
     if not usage["verified"]:
         remaining = 0
         if status == "approved":
@@ -169,8 +248,10 @@ def _state(receipt, scope, issue):
         "proposal_sha256": receipt["receipt_sha256"] if receipt["operation"] == "propose" else receipt["proposal_sha256"],
         "grant_sha256": _approved_sha(receipt),
         "can_approve": eligible and status == "pending",
+        "can_reject": eligible and status == "pending",
+        "can_abandon": owner and receipt["operation"] == "propose",
         "can_check_in": supervisor and receipt["grant_type"] == "standing" and status == "approved",
-        "can_revoke": receipt["operation"] != "revoke" and (owner or supervisor or scope["role"] == "admin"),
+        "can_revoke": receipt["operation"] not in FINAL_OPERATIONS and (owner or supervisor or scope["role"] == "admin"),
         "can_execute": status == "approved" and owner and not reason,
         "remaining_uses": max(0, remaining), "used": usage["used"], "jobs": usage["jobs"],
     }
@@ -199,11 +280,51 @@ def directory(actor, project_id, mission_id, *, before=None):
     latest = {r["grant_id"]: r for r in (records._read(row) for row in heads)}
     if latest.keys() != set(ordered) or any(r["mission_version_id"] != str(mission_id) for r in latest.values()):
         raise Conflict("Grant evidence failed its mission binding check.")
-    states = [_state(latest[grant_id], scope, issue) for grant_id in ordered]
+    states = [_state(latest[grant_id], scope, issue, mission) for grant_id in ordered]
     projects.recheck(scope)
     return {"mission_version_id": str(mission_id), "grants": states, "reason": issue,
             "next_cursor": ordered[-1] if len(ids) > 20 else None,
             "can_propose": actor.pk == mission["publication_authority"]["actor_id"] and not issue}
+
+
+def _public_text(value):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 500:
+        raise ValueError("Use 1–500 characters for each public decision note.")
+    if any(not c.isprintable() and c not in "\r\n\t" for c in value):
+        raise ValueError("Use plain text for public decision notes.")
+    return value.strip()
+
+
+def _proposal_context(data, mission):
+    if "proposal_context" not in data:
+        # The declaration is a prior statement of purpose, not a new human
+        # explanation or a claim that other courses were considered.
+        objective = mission["data_binding"]["training_options"]["business_understanding"].get("objective")
+        excerpt = objective.strip() if isinstance(objective, str) else ""
+        if len(excerpt) > 500:
+            excerpt = excerpt[:499] + "…"
+        return {"source": "mission_declaration", "rationale": excerpt or None,
+                "expected_effect": "Fit and evaluate the pinned native training plan on the development partition.",
+                "alternatives": []}
+    supplied = data["proposal_context"]
+    if not isinstance(supplied, dict) or supplied.keys() != {"rationale", "expected_effect", "alternatives"}:
+        raise ValueError("Include a public rationale, expected effect and alternatives considered.")
+    alternatives = supplied["alternatives"]
+    if not isinstance(alternatives, list) or len(alternatives) > 5:
+        raise ValueError("Supply up to five alternatives actually considered.")
+    return {"source": "developer", "rationale": _public_text(supplied["rationale"]),
+            "expected_effect": _public_text(supplied["expected_effect"]),
+            "alternatives": [_public_text(value) for value in alternatives]}
+
+
+def _proposal_evidence(mission, rule):
+    doc = mission["document"]
+    return {"mission_receipt_sha256": mission["receipt_sha256"],
+            **{k: doc[k] for k in ("dataset_sha256", "prediction_contract_sha256", "training_sha256")},
+            "runtime_sha256": mission["data_binding"]["runtime_sha256"],
+            "installation_policy_sha256": mission["installation_ref"]["sha256"],
+            "project_policy_sha256": mission["project_policy_ref"]["sha256"],
+            "resolution_sha256": mission["resolution_sha256"], "mode_origin": rule["origins"]["mode"]}
 
 
 def _new(data, actor, project_id, mission, rule, issue, now):
@@ -230,6 +351,8 @@ def _new(data, actor, project_id, mission, rule, issue, now):
     return {
         "kind": GRANT, "operation": "propose", "grant_id": grant_id, "project_id": str(project_id),
         "mission_version_id": mission["version_id"], "mission_receipt_sha256": mission["receipt_sha256"],
+        "proposal_context": _proposal_context(data, mission), "proposal_evidence": _proposal_evidence(mission, rule),
+        "decision_rationale": None,
         "grant_type": grant_type, "mode": rule["mode"], "stage": rule["stage"], "action": rule["action"],
         "partitions": ["development"], "oversight_roles": rule["oversight_roles"], "issued_to_actor_id": actor.pk,
         "proposer_epoch": actor._declarai_session_revision, "max_uses": uses, **limits,
@@ -258,17 +381,28 @@ def _transition(data, actor, scope, prior, mission, rule, issue, now):
     receipt = {k: v for k, v in prior.items() if k not in audit}
     receipt.update(operation=op, previous_receipt_sha256=prior["receipt_sha256"],
                    proposal_sha256=prior["proposal_sha256"] or prior["receipt_sha256"], approval_sha256=_approved_sha(prior))
+    receipt["decision_rationale"] = _public_text(data["decision_rationale"]) if "decision_rationale" in data else None
+    if prior["operation"] in FINAL_OPERATIONS:
+        raise Conflict("This decision is final. Record a fresh proposal.")
+    if op == "abandon":
+        if not owner:
+            raise projects.ProjectDenied("mission_proposer_required")
+        if prior["operation"] != "propose":
+            raise Conflict("Only an unapproved proposal can be abandoned. Revoke an approved grant to intervene.")
+        return receipt
     if op == "revoke":
         if not (owner or supervisor or scope["role"] == "admin"):
             raise projects.ProjectDenied("mission_intervention_role_required")
-        if prior["operation"] == "revoke":
-            raise Conflict("This grant is already revoked.")
         return receipt
-    if op == "approve":
+    if op in {"approve", "reject"}:
         if owner or scope["role"] not in prior["oversight_roles"]:
             raise projects.ProjectDenied("mission_independent_approver_required")
         if status != "pending":
-            raise Conflict(reason or "Only a pending proposal can be approved.")
+            raise Conflict(reason or "Only a pending proposal can receive an independent decision.")
+        if op == "reject":
+            return receipt
+        if prior.get("proposal_evidence") != _proposal_evidence(mission, rule) or not prior.get("proposal_context"):
+            raise Conflict("The proposal lacks verified decision evidence. Record a fresh proposal.")
         receipt.update(approved_by_actor_id=actor.pk, supervisor_epoch=actor._declarai_session_revision,
                        supervisor_membership_revision=scope["membership_revision"])
     elif op == "check_in":
@@ -276,6 +410,7 @@ def _transition(data, actor, scope, prior, mission, rule, issue, now):
             raise projects.ProjectDenied("mission_named_supervisor_required")
         if status != "approved":
             raise Conflict(reason or "A live approved standing grant is required.")
+        _verified_decision(prior, mission)
     if prior["grant_type"] == "standing":
         receipt["supervision_until"] = min(
             _time(prior["expires_at"]), now + timedelta(seconds=rule["response_deadline_seconds"])
@@ -287,10 +422,14 @@ def command(actor, project_id, mission_id, data):
     from execution_jobs import service
     from execution_jobs.mission_execution import intervene
 
-    if not isinstance(data, dict) or data.get("operation") not in ("propose", "approve", "check_in", "revoke"):
-        raise ValueError("Choose propose, approve, check_in or revoke.")
+    if not isinstance(data, dict) or data.get("operation") not in ("propose", "approve", "reject", "abandon", "check_in", "revoke"):
+        raise ValueError("Choose propose, approve, reject, abandon, check_in or revoke.")
     propose = data["operation"] == "propose"
-    if data.keys() != (PROPOSE if propose else DECIDE):
+    required = PROPOSE if propose else DECIDE
+    optional = "proposal_context" if propose else "decision_rationale"
+    if data["operation"] in ("reject", "abandon"):
+        required = required | {"decision_rationale"}
+    if data.keys() not in (required, required | {optional}):
         raise ValueError("Supply the exact fields for the requested grant operation.")
     request_id = _uuid(data["request_id"])
     grant_id = request_id if propose else _uuid(data["grant_id"])
@@ -310,7 +449,7 @@ def command(actor, project_id, mission_id, data):
             if existing.stream != "grant:" + grant_id or existing.event.request_sha256 != request_sha:
                 raise Conflict("Request UUID already identifies a different publication.")
             records._read(existing)
-            return _state(_head(project_id, grant_id), scope, issue), True
+            return _state(_head(project_id, grant_id), scope, issue, mission), True
         if records.ProjectAuthorityEvent.objects.filter(pk=request_id).exists():
             raise Conflict("Request UUID already identifies another operation.")
         now = timezone.now()
@@ -319,14 +458,17 @@ def command(actor, project_id, mission_id, data):
             receipt = _new(data, actor, project_id, mission, rule, issue, now)
         else:
             receipt = _transition(data, actor, scope, prior, mission, rule, issue, now)
+        receipt["decision_record_version"] = 1
         receipt["sha256"] = contract_digest(receipt)
         saved = records._append(uuid.UUID(request_id), request_sha, receipt, prior, project_id=project_id, actor=actor, scope=scope)
+        if _head(project_id, grant_id) != saved:
+            raise Conflict("The persisted grant decision differs from the requested transition.")
         if data["operation"] == "revoke":
-            intervene(project_id, grant_id, actor)
-        state = _state(saved, scope, issue)
+            intervene(project_id, grant_id, actor, saved)
+        state = _state(saved, scope, issue, mission, publishing=True)
         # Lock acquisition, evidence writes and the readback may span the old
         # window. Recheck its original cutoff as the last step before commit.
-        cutoff = {"approve": "respond_by", "check_in": "supervision_until"}.get(data["operation"])
+        cutoff = {"approve": "respond_by", "reject": "respond_by", "check_in": "supervision_until"}.get(data["operation"])
         if cutoff and timezone.now() >= _time(prior[cutoff]):
             raise Conflict("The authorization deadline passed while recording the decision. Submit a fresh proposal.")
         return state, False
@@ -359,4 +501,4 @@ def execution_grant(*, grant_id, grant_sha256, actor_id, project_id, dataset_id,
               "dataset_id", "dataset_sha256", "training_sha256", "prediction_contract_sha256",
               "stage", "action", "partitions", "mode", "max_uses", "exact_job_id", "expires_at",
               "max_actions", "max_parallel_jobs", "max_runtime_seconds", "runtime_seconds")
-    return {**{key: prior[key] for key in fields}, "grant_sha256": sha}
+    return {**{key: prior[key] for key in fields}, "grant_sha256": sha, "decision_context": _verified_decision(prior, mission)}

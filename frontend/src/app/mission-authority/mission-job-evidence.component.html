@@ -1,0 +1,97 @@
+<section [attr.aria-label]="'Decision evidence for job ' + jobId">
+  <h6>Job decision evidence</h6>
+  @if (error) {
+    <p role="alert">{{ error }}</p>
+    <button type="button" (click)="load()">Retry loading evidence</button>
+  } @else if (evidence === undefined) {
+    <p role="status">Loading job evidence…</p>
+  } @else if (!evidence.length) {
+    <p>This receipt has no supported decision records.</p>
+  } @else {
+    <ol>
+      @for (event of evidence; track event.revision) {
+        <li>
+          <strong>{{ event.decision.state }}</strong> ·
+          {{ event.decision.source.replaceAll('_', ' ') }}
+          @if (event.decision.actor_id !== null) {
+            (account {{ event.decision.actor_id }})
+          }
+          · <time [attr.datetime]="event.created_at">{{ event.created_at | date: 'medium' }}</time>
+          @if (event.decision.transition_reason_code || event.decision.reason_code; as reason) {
+            <span> · {{ reason }}</span>
+          }
+          <details>
+            <summary>Evidence for revision {{ event.revision }}</summary>
+            <dl>
+              @if (event.fingerprint) {
+                <dt>Decision record</dt>
+                <dd>
+                  <code>{{ event.fingerprint }}</code>
+                </dd>
+              }
+              @if (event.decision.intervention_sha256) {
+                <dt>Intervention receipt</dt>
+                <dd>
+                  <code>{{ event.decision.intervention_sha256 }}</code>
+                </dd>
+              }
+              <dt>Proposed by</dt>
+              <dd>Account {{ event.decision.proposal_actor_id }}</dd>
+              <dt>Proposal</dt>
+              <dd>
+                <code>{{ event.decision.proposal_sha256 }}</code>
+              </dd>
+              <dt>Authorized by</dt>
+              <dd>Account {{ event.decision.approving_actor_id }}</dd>
+              <dt>Authorizing approval</dt>
+              <dd>
+                <code>{{ event.decision.approval_sha256 }}</code>
+              </dd>
+              <dt>Attempt</dt>
+              <dd>{{ event.decision.attempt }}</dd>
+              <dt>Elapsed since submission</dt>
+              <dd>{{ event.decision.elapsed_since_submission_ms }} ms</dd>
+              <dt>Runtime reserved</dt>
+              <dd>{{ event.decision.runtime_reserved_seconds }} seconds</dd>
+              @if (event.decision.findings.length) {
+                <dt>Recorded findings</dt>
+                <dd>
+                  <ul>
+                    @for (finding of event.decision.findings; track $index) {
+                      <li>
+                        {{
+                          finding === 'native_development_candidate_published'
+                            ? 'Development candidate published'
+                            : finding.replaceAll('_', ' ')
+                        }}
+                      </li>
+                    }
+                  </ul>
+                </dd>
+              }
+              @if (event.decision.model_sha256) {
+                <dt>Model fingerprint</dt>
+                <dd>
+                  <code>{{ event.decision.model_sha256 }}</code>
+                </dd>
+              }
+              @if (
+                event.decision.selected_max_depth !== undefined &&
+                event.decision.selected_max_depth !== null
+              ) {
+                <dt>Selected tree depth</dt>
+                <dd>{{ event.decision.selected_max_depth }}</dd>
+              }
+              @if (event.decision.result_sha256) {
+                <dt>Result fingerprint</dt>
+                <dd>
+                  <code>{{ event.decision.result_sha256 }}</code>
+                </dd>
+              }
+            </dl>
+          </details>
+        </li>
+      }
+    </ol>
+  }
+</section>

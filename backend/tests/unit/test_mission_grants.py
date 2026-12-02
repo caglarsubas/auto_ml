@@ -225,11 +225,12 @@ def test_binding_uses_effective_role_checks_and_reviewed_runtime(world):  # noqa
     assert not w.clients["developer"].get(grant_url(w, unsupported)).json()["can_propose"]
 
 
-def test_competing_dispositions_cannot_sign_the_same_revision(world):  # noqa: F811
+@pytest.mark.parametrize("competing_action", ["revoke", "reject"])
+def test_competing_dispositions_cannot_sign_the_same_revision(world, competing_action):  # noqa: F811
     w = world
     m = new_mission(w)
     p = change(w, m, "developer", proposal(m))
-    participants = [("reviewer", "approve"), ("admin", "revoke")]
+    participants = [("reviewer", "approve"), ("admin", competing_action)]
     barrier = Barrier(2)
 
     def publish(participant):
@@ -239,7 +240,10 @@ def test_competing_dispositions_cannot_sign_the_same_revision(world):  # noqa: F
         try:
             if connection.vendor == "postgresql":
                 barrier.wait(timeout=15)
-            return post(client, grant_url(w, m), decision(p, operation)).status_code
+            request = decision(p, operation)
+            if operation == "reject":
+                request["decision_rationale"] = "A narrower training population is needed."
+            return post(client, grant_url(w, m), request).status_code
         finally:
             close_old_connections()
 
@@ -299,3 +303,188 @@ def test_old_cutoff_cannot_be_extended_by_slow_publication(world, monkeypatch, o
         assert MissionContractVersion.objects.count() == count
         assert not grants.records.ProjectAuthorityEvent.objects.filter(pk=attempted["request_id"]).exists()
         assert change(w, m, "admin", decision(current, "revoke"))["status"] == "revoked"
+
+
+@pytest.mark.parametrize(("operation", "role", "other", "outcome"), [
+    ("reject", "reviewer", "developer", "rejected"), ("abandon", "developer", "reviewer", "abandoned"),
+])
+def test_declined_proposals_remain_attributable_and_cannot_execute(world, operation, role, other, outcome):  # noqa: F811
+    w = world
+    mission = new_mission(w)
+    context = {"rationale": "Compare the frozen development fit to the accepted objective.",
+               "expected_effect": "Create a development candidate for later assessment.",
+               "alternatives": ["Defer model fitting until another intake is reviewed."]}
+    pending = change(w, mission, "developer", {**proposal(mission), "proposal_context": context})
+    assert pending["proposal_context"] == {**context, "source": "developer"}
+    assert pending["proposal_evidence"]["training_sha256"] == mission["document"]["training_sha256"]
+    assert pending["proposal_evidence"]["runtime_sha256"] == mission["data_binding"]["runtime_sha256"]
+    assert pending["proposal_evidence"]["project_policy_sha256"] == mission["project_policy_ref"]["sha256"]
+    assert pending["proposal_evidence"]["mode_origin"] == "mission"
+    request = decision(pending, operation)
+    change(w, mission, role, request, 400)
+    request["decision_rationale"] = "We need a different population definition for the next exercise."
+    change(w, mission, other, request, 403)
+    disposition = change(w, mission, role, request)
+    assert disposition["status"] == outcome and disposition["publication_authority"]["actor_id"] == w.users[role].pk
+    assert disposition["decision_rationale"] == request["decision_rationale"]
+    assert disposition["proposal_context"] == pending["proposal_context"] and disposition["approved_by_actor_id"] is None
+    assert not any(disposition[f"can_{act}"] for act in ("approve", "check_in", "revoke", "execute", "abandon", "reject"))
+    event = grants.records.ProjectAuthorityEvent.objects.get(pk=request["request_id"])
+    assert event.resource["decision"] == {
+        "operation": operation, "grant_id": pending["grant_id"], "acting_role": role, "mission_version_id": mission["version_id"],
+        "approval_sha256": None, "proposal_sha256": pending["receipt_sha256"], "previous_receipt_sha256": pending["receipt_sha256"],
+    }
+    assert change(w, mission, role, request, 200)["receipt_sha256"] == disposition["receipt_sha256"]
+    change(w, mission, role, {**request, "decision_rationale": "A different disposition."}, 409)
+    change(w, mission, "reviewer", decision(disposition, "approve"), 409)
+    change(w, mission, "admin", decision(disposition, "revoke"), 409)
+    with pytest.raises(grants.Conflict):
+        submit_check(w, disposition)
+    assert MissionContractVersion.objects.filter(stream="grant:" + pending["grant_id"]).count() == 2
+    assert not NativeJob.objects.exists()
+
+
+def test_proposal_context_is_bounded_and_original_inputs_remain_visible(world):  # noqa: F811
+    w = world
+    m = new_mission(w)
+    req = proposal(m)
+    fallback = change(w, m, "developer", req)
+    assert fallback["proposal_context"]["source"] == "mission_declaration"
+    assert fallback["proposal_context"]["rationale"] == w.options["business_understanding"]["objective"]
+    assert fallback["proposal_context"]["alternatives"] == []
+    explicit = {"rationale": "Try a fit.", "expected_effect": "Produce a candidate.", "alternatives": []}
+    for field, invalid in [("rationale", ""), ("expected_effect", "a"*501), ("alternatives", ["a"]*6),
+                           ("alternatives", [125]), ("alternatives", ["bad\x00text"]), ("evidence", ["unverified"])]:
+        change(w, m, "developer", {**proposal(m), "proposal_context": {**explicit, field: invalid}}, 400)
+    assert not NativeJob.objects.exists()
+    with patch("access_control.mission_grants.timezone.now", return_value=grants._time(fallback["expires_at"])):
+        directory = w.clients["developer"].get(grant_url(w, m)).json()
+        visible = directory["grants"][0]
+        assert visible["status"] == "expired" and visible["operation"] == "propose" and visible["can_abandon"]
+        assert not visible["can_reject"]
+        abandoned = change(w, m, "developer", {**decision(visible, "abandon"), "decision_rationale": "Scope expired."})
+        assert abandoned["status"] == "abandoned"
+
+
+def test_standing_decision_binds_original_proposal_reviewer_and_current_supervisor_event(world):  # noqa: F811
+    w = world
+    m = new_mission(w, "hotl", 2)
+    p = change(w, m, "developer", proposal(m, "standing", 2))
+    a = change(w, m, "reviewer", {**decision(p, "approve"), "decision_rationale": "Authorize the declared fit."})
+    heartbeat = change(w, m, "reviewer", decision(a, "check_in"))
+    evidence = grants.execution_decision(submit_check(w, a))
+    assert evidence["proposal_id"] == p["version_id"] and evidence["proposal_sha256"] == p["receipt_sha256"]
+    assert evidence["approval_id"] == a["version_id"] and evidence["approval_sha256"] == a["receipt_sha256"]
+    assert evidence["supervision_event_sha256"] == heartbeat["receipt_sha256"]
+    assert evidence["proposal_actor_id"] == w.users["developer"].pk and evidence["approving_actor_id"] == w.users["reviewer"].pk
+    assert evidence["approving_role"] == "reviewer" and evidence["mode"] == "hotl"
+    assert evidence["runtime_sha256"] == m["data_binding"]["runtime_sha256"]
+    assert heartbeat["decision_rationale"] is None and a["decision_rationale"] == "Authorize the declared fit."
+    # Independent grant records retain the original decision. A damaged
+    # authority event cannot be repaired by the existence of a later check-in.
+    event = grants.records.ProjectAuthorityEvent.objects.get(pk=a["version_id"])
+    event.resource["decision"]["operation"] = "reject"
+    event.save(update_fields=["resource"])
+    with pytest.raises(grants.Conflict, match="disagree"):
+        submit_check(w, a)
+    state = w.clients["reviewer"].get(grant_url(w, m)).json()["grants"][0]
+    assert not state["can_execute"] and not state["can_check_in"] and state["can_revoke"]
+    change(w, m, "reviewer", decision(heartbeat, "check_in"), 409)
+    assert change(w, m, "reviewer", decision(heartbeat, "revoke"))["status"] == "revoked"
+
+
+def test_audit_write_failure_leaves_no_proposal_or_partial_decision(world, monkeypatch):  # noqa: F811
+    from django.db import DatabaseError
+
+    w = world
+    m = new_mission(w)
+    req = proposal(m)
+    # The version write occurs after the authority event write in the same transaction.
+    with monkeypatch.context() as tx:
+        def fail_version(*args, **kwargs):
+            raise DatabaseError("Fixture version store unavailable")
+        tx.setattr(MissionContractVersion.objects, "create", fail_version)
+        change(w, m, "developer", req, 503)
+    assert not grants.records.ProjectAuthorityEvent.objects.filter(pk=req["request_id"]).exists()
+    p = change(w, m, "developer", req)
+    request = {**decision(p, "reject"), "decision_rationale": "Withhold this fit for review."}
+    with monkeypatch.context() as tx:
+        save = grants.records.ProjectAuthorityEvent.save
+
+        def fail_event(self, *args, **kwargs):
+            if str(self.pk) == request["request_id"]:
+                raise DatabaseError("Fixture authority store unavailable")
+            return save(self, *args, **kwargs)
+        tx.setattr(grants.records.ProjectAuthorityEvent, "save", fail_event)
+        change(w, m, "reviewer", request, 503)
+    assert not MissionContractVersion.objects.filter(pk=request["request_id"]).exists()
+    assert w.clients["reviewer"].get(grant_url(w, m)).json()["grants"][0]["status"] == "pending"
+    assert change(w, m, "reviewer", request)["status"] == "rejected"
+
+
+def test_older_proposal_stays_inspectable_without_backfilling_its_rationale(world):  # noqa: F811
+    w = world
+    m = new_mission(w)
+    append = grants.records._append
+
+    def publish_legacy(identifier, request_sha, envelope, prior, **kwargs):
+        historic = {k: v for k, v in envelope.items()
+                    if k not in {"decision_record_version", "proposal_context", "proposal_evidence", "decision_rationale", "sha256"}}
+        historic["sha256"] = grants.contract_digest(historic)
+        return append(identifier, request_sha, historic, prior, **kwargs)
+
+    with patch.object(grants.records, "_append", publish_legacy):
+        older = change(w, m, "developer", proposal(m))
+    assert "proposal_context" not in older and older["status"] == "stale" and "historical" in older["reason"]
+    state = w.clients["reviewer"].get(grant_url(w, m)).json()["grants"][0]
+    assert state["receipt_sha256"] == older["receipt_sha256"] and not state["can_approve"]
+    change(w, m, "reviewer", decision(older, "approve"), 409)
+    archived = change(w, m, "developer", {**decision(older, "abandon"), "decision_rationale": "Refresh this historical proposal."})
+    assert archived["status"] == "abandoned" and "proposal_context" not in archived
+    grant = grants.records._read(MissionContractVersion.objects.select_related("event").get(pk=older["version_id"]))
+    assert grant["receipt_sha256"] == older["receipt_sha256"] and "decision_rationale" not in grant
+
+
+def test_historical_refusal_reference_does_not_authorize_execution_or_disclose_other_proposals(world):  # noqa: F811
+    w = world
+    m = new_mission(w)
+    p = change(w, m, "developer", proposal(m))
+    who = w.users["developer"].pk
+
+    def lookup(sha, actor=None, dataset=None):
+        return grants.refused_execution_grant(p["grant_id"], sha, actor or who, w.project.pk, dataset or w.file_id)
+
+    assert lookup(p["receipt_sha256"]) is None
+    a = change(w, m, "reviewer", decision(p, "approve"))
+    change(w, m, "admin", {**decision(a, "revoke"), "decision_rationale": "End this authority."})
+    with pytest.raises(grants.Conflict, match="revoked"):
+        submit_check(w, a)
+    for reference in (lookup("a"*64), lookup(a["grant_sha256"], actor=w.users["reviewer"].pk),
+                      lookup(a["grant_sha256"], dataset=w.file_id+1)):
+        assert reference is None
+    historical = lookup(a["grant_sha256"])
+    assert "expires_at" not in historical and "max_uses" not in historical
+    assert historical["decision_context"]["approval_id"] == a["version_id"]
+    assert historical["decision_context"]["grant_event_operation"] == "revoke"
+
+
+def test_incomplete_stored_authority_rolls_back_the_independent_approval(world, monkeypatch):  # noqa: F811
+    w = world
+    m = new_mission(w)
+    p = change(w, m, "developer", proposal(m))
+    request = decision(p, "approve")
+    save = grants.records.ProjectAuthorityEvent.save
+
+    def drop_decision(self, *args, **kwargs):
+        if str(self.pk) == request["request_id"]:
+            self.resource.pop("decision")
+        return save(self, *args, **kwargs)
+
+    with monkeypatch.context() as tx:
+        tx.setattr(grants.records.ProjectAuthorityEvent, "save", drop_decision)
+        change(w, m, "reviewer", request, 409)
+    assert not grants.records.ProjectAuthorityEvent.objects.filter(pk=request["request_id"]).exists()
+    assert not MissionContractVersion.objects.filter(pk=request["request_id"]).exists()
+    directory = w.clients["reviewer"].get(grant_url(w, m)).json()
+    assert directory["grants"][0]["status"] == "pending"
+    assert change(w, m, "reviewer", request)["status"] == "approved"
