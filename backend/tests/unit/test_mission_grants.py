@@ -6,7 +6,7 @@ from threading import Barrier
 from unittest.mock import patch
 
 import pytest
-from django.db import close_old_connections, connection
+from django.db import connection, connections
 from django.test import Client
 from django.utils import timezone
 
@@ -245,7 +245,10 @@ def test_competing_dispositions_cannot_sign_the_same_revision(world, competing_a
                 request["decision_rationale"] = "A narrower training population is needed."
             return post(client, grant_url(w, m), request).status_code
         finally:
-            close_old_connections()
+            if connection.vendor == "postgresql":
+                session = connection.connection
+                connections.close_all()
+                assert session is None or session.closed
 
     if connection.vendor == "postgresql":
         with ThreadPoolExecutor(2) as pool:

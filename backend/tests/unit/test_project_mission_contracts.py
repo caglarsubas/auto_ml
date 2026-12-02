@@ -8,7 +8,7 @@ from threading import Barrier
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import OperationalError, close_old_connections, connection
+from django.db import OperationalError, connection, connections
 from django.test import Client
 
 from access_control import mission_records as records, projects
@@ -204,7 +204,10 @@ def test_concurrent_policy_requests_consume_only_reviewed_revision(world):  # no
             payload = {**data, "request_id": str(uuid.uuid4())}
             return post(client, route(w), payload).status_code
         finally:
-            close_old_connections()
+            if connection.vendor == "postgresql":
+                session = connection.connection
+                connections.close_all()
+                assert session is None or session.closed
 
     if connection.vendor == "postgresql":
         with ThreadPoolExecutor(2) as pool:

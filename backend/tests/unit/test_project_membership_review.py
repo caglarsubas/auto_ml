@@ -114,7 +114,7 @@ def test_two_reviews_of_same_membership_can_commit_only_one_change(world):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from django.db import close_old_connections, connection
+    from django.db import connection, connections
 
     project, _, users, clients, _, _ = world
     route = f"/api/projects/{project.pk}/members/"
@@ -139,7 +139,9 @@ def test_two_reviews_of_same_membership_can_commit_only_one_change(world):
             ).status_code
         finally:
             if concurrent:
-                close_old_connections()
+                session = connection.connection
+                connections.close_all()
+                assert session is None or session.closed
 
     roles = ["reviewer", "none"]
     if connection.vendor == "postgresql":
