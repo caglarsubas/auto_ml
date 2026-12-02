@@ -1,5 +1,7 @@
 """A governed job and its attributable evidence have exactly one database outcome."""
 import uuid
+from contextlib import nullcontext
+from copy import copy
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -7,10 +9,12 @@ import pytest
 from django.db import DatabaseError
 from django.utils import timezone
 
-from access_control.models import ProjectAuthorityEvent
+from access_control import projects
+from access_control.models import Project, ProjectAuthorityEvent, ProjectMembership
+from declaration.models import Declaration
 from execution_jobs import mission_execution, mission_journal, service
 from execution_jobs.models import JobEvent, NativeJob
-from tests.unit.test_durable_training_search import world  # noqa: F401
+from tests.unit.test_durable_training_search import admission, world  # noqa: F401
 from tests.unit.test_mission_grants import change, decision, new_mission
 from tests.unit.test_mission_job_execution import approve, governed_request, submit
 
@@ -247,3 +251,71 @@ def test_unsuccessful_work_preserves_cause_and_measured_attempts(world, terminal
     assert (row["state"], row["reason_code"], row["attempt"]) == (terminal, reason, int(terminal == "blocked"))
     assert row["source"] == ("native_worker" if terminal == "blocked" else "queue_recovery")
     assert row["result_sha256"] is None and result["result"] is None
+
+
+@pytest.mark.parametrize("change_source,code", [("bytes", "job_prediction_contract_invalid"), ("options", "job_request_invalid")])
+def test_native_validation_refusal_records_only_its_code(world, change_source, code):  # noqa: F811
+    grant = approve(world, new_mission(world))
+    request = governed_request(world, grant)
+    if change_source == "bytes":
+        world.frame.drop(columns="outcome").to_csv(world.path, index=False)
+    else:
+        request["features"] = ["missing-private-predictor"]
+    responses = [submit(world, request, 400, code) for _ in range(2)]
+    event = ProjectAuthorityEvent.objects.get(operation="mission_job_admission")
+    assert event.reason_code == code and event.actor_id == world.users["developer"].pk
+    assert event.resource["decision_context"]["approval_sha256"] == grant["grant_sha256"]
+    assert "missing-private-predictor" not in str(event.resource)
+    if change_source == "bytes":
+        assert responses[0]["error"] and responses[0]["error"] not in str(event.resource)
+    assert not NativeJob.objects.exists() and not JobEvent.objects.exists()
+
+
+@pytest.mark.parametrize("grant_state", ["approved", "revoked", "expired"])
+def test_changed_request_reuse_records_only_a_scoped_verified_refusal(world, grant_state):  # noqa: F811
+    mission = new_mission(world)
+    grant = approve(world, mission)
+    request = governed_request(world, grant)
+    submit(world, request)
+    head = change(world, mission, "reviewer", decision(grant, "revoke")) if grant_state == "revoked" else grant
+    before = state_and_events(request["request_id"])
+    expired_at = timezone.datetime.fromisoformat(grant["expires_at"]) + timedelta(seconds=1)
+    clock = patch("django.utils.timezone.now", return_value=expired_at) if grant_state == "expired" else nullcontext()
+    with clock:
+        edited = {**request, "features": ["z"]}
+        for _ in range(2):
+            submit(world, edited, 409, "job_request_reused")
+        unknown = {"grant_id": str(uuid.uuid4()), "grant_sha256": "f"*64}
+        submit(world, {**edited, "mission_authority": unknown}, 409, "job_request_reused")
+    event = ProjectAuthorityEvent.objects.get(operation="mission_job_admission")
+    context = event.resource["decision_context"]
+    assert event.reason_code == "job_request_reused" and context["approval_sha256"] == grant["grant_sha256"]
+    assert context["supervision_event_sha256"] == head["receipt_sha256"]
+    assert event.actor_id == world.users["developer"].pk
+    assert state_and_events(request["request_id"]) == before
+
+
+@pytest.mark.parametrize("foreign_scope", ["actor", "project"])
+def test_collision_with_foreign_job_cannot_be_linked_to_valid_grant(world, foreign_scope):  # noqa: F811
+    other = copy(world)
+    if foreign_scope == "project":
+        other.project = Project.objects.create(name="Other development project")
+        ProjectMembership.objects.create(project=other.project, actor=world.users["developer"], role="developer")
+        other.path = world.path.with_name("other.csv")
+        world.frame.to_csv(other.path, index=False)
+        dataset = Declaration.objects.create(name="Other development dataset", original_name="other.csv",
+                                             file=other.path.relative_to(world.root).as_posix())
+        projects.bind_dataset(dataset, other.project.pk)
+        other.file_id = dataset.pk
+    else:
+        ProjectMembership.objects.create(project=world.project, actor=world.users["outsider"], role="developer")
+        other.clients = {**world.clients, "developer": world.clients["outsider"]}
+    grant = approve(world, new_mission(world))
+    request = governed_request(world, grant)
+    # A different reviewed manual plan on the other scope owns this UUID first.
+    manual, _ = admission(other, {**other.options, "validation": {"strategy": "random", "n_splits": 2}})
+    submit(other, {**manual, "request_id": request["request_id"]})
+    before = state_and_events(request["request_id"])
+    submit(world, request, 409, "job_request_reused")
+    assert not ProjectAuthorityEvent.objects.filter(operation="mission_job_admission").exists()
+    assert state_and_events(request["request_id"]) == before

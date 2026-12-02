@@ -130,21 +130,28 @@ def submit(actor, file_id, data):
     with service.locked(write=True):
         previous = NativeJob.objects.filter(pk=identifier).first()
         if previous:
-            current = lock_authority(actor, file_id, None)
-            if current["role"] != "developer":
-                raise projects.ProjectDenied("job_submit_role_required")
-            if previous.request_sha256 != request_sha:
-                raise service.JobConflict("job_request_reused")
-            scopes = service.read_authority(actor, previous)
-            for authority in scopes:
-                projects.recheck(authority)
-            return service.authorized_receipt(previous, scopes, replayed=True)
+            same_scope = (previous.actor_id == actor.pk and previous.dataset_id == file_id
+                          and str(previous.project_id) == str(admitted_scope["project_id"]))
+            if previous.request_sha256 == request_sha or reference is None or not same_scope:
+                current = lock_authority(actor, file_id, None)
+                if current["role"] != "developer":
+                    raise projects.ProjectDenied("job_submit_role_required")
+                if previous.request_sha256 != request_sha:
+                    raise service.JobConflict("job_request_reused")
+                scopes = service.read_authority(actor, previous)
+                for authority in scopes:
+                    projects.recheck(authority)
+                return service.authorized_receipt(previous, scopes, replayed=True)
         mission_execution.lock_policy(file_id)
         context = None
         try:
             # Roll back the admission, including any late authority refusal,
             # before appending its outcome under the same queue lock.
             with transaction.atomic(savepoint=governed):
+                if previous:
+                    # Same-scope collisions retain their original conflict response.
+                    # The refusal path authenticates the supplied prior decision.
+                    raise service.JobConflict("job_request_reused")
                 grant = None
                 if reference is not None:
                     grant = mission_execution.read_grant(reference, actor.pk, admitted_scope["project_id"],
@@ -156,7 +163,7 @@ def submit(actor, file_id, data):
                 if current != admitted_scope or current["role"] != "developer":
                     raise projects.ProjectDenied("job_submit_role_required")
                 return _admit(actor, data, current, identifier, request_sha, grant, context)
-        except service.JobConflict as exc:
+        except ValueError as exc:
             if reference is None:
                 raise
             current = lock_authority(actor, file_id, None)
@@ -170,7 +177,13 @@ def submit(actor, file_id, data):
                 if prior is None:
                     raise  # An unverified reference cannot be attributed to a proposal.
                 context = mission_journal.authority(prior)
-            mission_journal.denied(actor, current["project_id"], file_id, identifier, request_sha, context, exc.code)
+            if isinstance(exc, service.JobConflict):
+                reason = exc.code
+            elif isinstance(exc, PredictionContractError):
+                reason = "job_prediction_contract_invalid"
+            else:
+                reason = "job_request_invalid"
+            mission_journal.denied(actor, current["project_id"], file_id, identifier, request_sha, context, reason)
             refusal = exc
     raise refusal
 
