@@ -4,6 +4,8 @@ import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
+  ElementRef,
+  ViewChild,
   inject,
   Input,
   OnChanges,
@@ -92,7 +94,13 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
   @Input({ required: true }) mission!: AuthorityVersion;
   @Input({ required: true }) rule!: ActionRule;
 
+  @ViewChild('grantSelect') private grantSelect?: ElementRef<HTMLSelectElement>;
+  @ViewChild('olderPage') private olderPage?: ElementRef<HTMLButtonElement>;
+  @ViewChild('sourceHeading') private sourceHeading?: ElementRef<HTMLHeadingElement>;
+
   directory?: GrantDirectory;
+  sourceId = '';
+  private focusSource = false;
   grant?: Grant;
   type: GrantType = 'exact';
   uses: number | null = 1;
@@ -122,6 +130,8 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     this.directory = this.grant = this.pending = undefined;
     this.error = this.notice = this.cursor = '';
     this.selectedId = undefined;
+    this.sourceId = '';
+    this.focusSource = false;
     this.rationale = this.expectedEffect = this.alternativesText = '';
     this.decisionReason = this.expandedJob = '';
     this.confirmed = this.busy = false;
@@ -225,7 +235,37 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     return messages[status] || status.replaceAll('_', ' ');
   }
 
+  inspectSource(id: string): void {
+    if (this.pending) {
+      this.notice =
+        'Finish or recover the pending grant operation, then inspect the original proposal.';
+      this.cd.detectChanges();
+      this.sourceHeading?.nativeElement.focus();
+      return;
+    }
+    this.sourceId = this.selectedId = id;
+    this.focusSource = true;
+    this.decisionReason = this.expandedJob = '';
+    this.confirmed = false;
+    this.grant = this.directory?.grants.find((item) => item.grant_id === id);
+    if (!this.grant && this.cursor) this.changePage('');
+    else if (this.directory) this.focusHistorySource();
+    else if (!this.reading) this.refresh();
+  }
+
+  private focusHistorySource(): void {
+    if (!this.focusSource) return;
+    this.focusSource = false;
+    const found = !!this.grant && this.grant.grant_id === this.sourceId;
+    if (found) this.sourceId = '';
+    this.cd.detectChanges();
+    const destination = found ? this.grantSelect : this.olderPage;
+    (destination ?? this.sourceHeading)?.nativeElement.focus();
+  }
+
   select(id: string): void {
+    this.sourceId = '';
+    this.focusSource = false;
     this.decisionReason = this.expandedJob = '';
     this.selectedId = id;
     this.grant = this.directory?.grants.find((item) => item.grant_id === id);
@@ -238,7 +278,8 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     this.reading = false;
     this.decisionReason = this.expandedJob = '';
     this.cursor = cursor;
-    this.selectedId = undefined;
+    this.selectedId = this.sourceId || undefined;
+    this.focusSource = !!this.sourceId;
     this.directory = this.grant = undefined;
     this.confirmed = false;
     this.refresh();
@@ -273,6 +314,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
           this.directory = directory;
           this.grant = grant;
           this.selectedId = grant?.grant_id ?? this.selectedId;
+          this.focusHistorySource();
           this.cd.markForCheck();
         },
         error: () => {
@@ -280,6 +322,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
           this.directory = this.grant = undefined;
           this.error =
             'Current grant authority could not be verified. Refresh grant status or check project access.';
+          this.focusHistorySource();
           this.cd.markForCheck();
         },
       });

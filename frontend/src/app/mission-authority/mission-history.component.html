@@ -1,0 +1,192 @@
+<button type="button" (click)="open ? close() : show()" [attr.aria-expanded]="open">
+  {{ open ? 'Close decision history' : 'Open decision history' }}
+</button>
+@if (open) {
+  <section class="policy" aria-label="Mission decision history">
+    <h4>Mission decision history</h4>
+    <a [href]="replayLink">Replay this mission from the beginning</a>
+    <p>
+      Records appear oldest first. Private notes and data are withheld. Scientific review and
+      production approval have separate records.
+    </p>
+    @if (busy) {
+      <p role="status">Retrieving the recorded outcome…</p>
+    }
+    @if (notice) {
+      <p role="status">{{ notice }}</p>
+    }
+    @if (error) {
+      <p role="alert">{{ error }}</p>
+    }
+    @if (pending && !busy) {
+      <button type="button" (click)="send()">Retry the same correction</button>
+    }
+    @if (!page && !busy) {
+      <button type="button" (click)="read('first')">Reload history from the beginning</button>
+    }
+    @if (page; as history) {
+      <label
+        >Records per page
+        <select [(ngModel)]="limit" (ngModelChange)="read('first')" [disabled]="busy || !!pending">
+          @for (n of [5, 10, 25, 50]; track n) {
+            <option [ngValue]="n">{{ n }}</option>
+          }
+        </select>
+      </label>
+      <p role="status">Page {{ previous.length + 1 }} · {{ history.events.length }} records</p>
+      @if (!history.events.length) {
+        <p>No decision records are available for this mission.</p>
+      }
+      <ol class="history-events" aria-label="Recorded events">
+        @for (event of history.events; track event.event_id) {
+          <li [attr.aria-label]="title(event)">
+            <h5>{{ title(event) }}</h5>
+            <p>
+              <time [attr.datetime]="event.recorded_at"
+                >{{ event.recorded_at | date: 'medium' : 'UTC' }} UTC</time
+              >
+              · {{ words(event.outcome) }}
+            </p>
+            @if (event.kind === 'correction') {
+              <p>
+                Annotation for <code>{{ event.details['target_event_id'] }}</code>
+              </p>
+            }
+            @if (event.provenance === 'historical_partial') {
+              <p>Historical record with incomplete evidence.</p>
+            }
+            <details>
+              <summary>Evidence for {{ title(event) }}</summary>
+              <dl>
+                <dt>Event ID</dt>
+                <dd>
+                  <code>{{ event.event_id }}</code>
+                </dd>
+                <dt>Event fingerprint</dt>
+                <dd>
+                  <code>{{ event.event_sha256 }}</code>
+                </dd>
+                <dt>Source evidence fingerprint</dt>
+                <dd>
+                  <code>{{ event.source_sha256 }}</code>
+                </dd>
+                <dt>Stage</dt>
+                <dd>{{ words(event.stage) }}</dd>
+                <dt>Executor</dt>
+                <dd>{{ words(event.executor) }}</dd>
+                <dt>Acting account</dt>
+                <dd>
+                  {{
+                    event.actor_id === null ? 'No account recorded' : 'Account ' + event.actor_id
+                  }}
+                </dd>
+                <dt>Verifier</dt>
+                <dd>
+                  {{
+                    event.verifier_id === null
+                      ? 'No verifier recorded'
+                      : 'Account ' + event.verifier_id
+                  }}
+                </dd>
+                @for (field of fields(event); track field.label) {
+                  <dt>{{ field.label }}</dt>
+                  <dd>{{ field.value }}</dd>
+                }
+              </dl>
+              @if (grantId(event); as id) {
+                <p>
+                  Read the original rationale, expected effect and alternatives for grant
+                  <code>{{ id }}</code
+                  >.
+                </p>
+                <button type="button" (click)="inspectGrant.emit(id)">
+                  Inspect original proposal
+                </button>
+              }
+            </details>
+            @if (history.can_correct && !target) {
+              <button type="button" (click)="chooseTarget(event)" [disabled]="busy">
+                Correct this record
+              </button>
+            }
+            @if (target && target.event_id !== event.event_id && history.can_correct) {
+              <button
+                type="button"
+                (click)="supporting = event"
+                [disabled]="busy || !!pending || supporting?.event_id === event.event_id"
+              >
+                Use as supporting evidence
+              </button>
+            }
+          </li>
+        }
+      </ol>
+      <nav aria-label="Decision history pages">
+        @if (previous.length) {
+          <button type="button" (click)="read('previous')" [disabled]="busy || !!pending">
+            Previous page
+          </button>
+        }
+        @if (history.has_more) {
+          <button type="button" (click)="read('next')" [disabled]="busy || !!pending">
+            Next page
+          </button>
+        } @else {
+          <button
+            type="button"
+            (click)="read(history.next_cursor ? 'next' : 'current')"
+            [disabled]="busy || !!pending"
+          >
+            Check for new events
+          </button>
+        }
+      </nav>
+      @if (target && history.can_correct) {
+        <form (ngSubmit)="submitCorrection()" aria-label="Append a correction">
+          <fieldset [disabled]="busy || !!pending">
+            <legend>Append a correction to {{ title(target) }}</legend>
+            <p>
+              Original record <code>{{ target.event_id }}</code>
+            </p>
+            <p>
+              Your account and the original fingerprint will be recorded. This annotation preserves
+              the original decision and its authority.
+            </p>
+            <label
+              >Correction to record
+              <select #dispositionInput name="disposition" [(ngModel)]="replacement" required>
+                <option value="" disabled>Select a correction</option>
+                @for (choice of dispositions; track choice[0]) {
+                  <option [value]="choice[0]">{{ choice[1] }}</option>
+                }
+              </select>
+            </label>
+            @if (supporting) {
+              <p>
+                Supporting evidence · {{ title(supporting) }} <code>{{ supporting.event_id }}</code>
+              </p>
+              <button type="button" (click)="supporting = undefined">
+                Clear supporting evidence
+              </button>
+            } @else {
+              <p>
+                {{
+                  replacement === 'reference_corrected'
+                    ? 'Choose a different history record as supporting evidence.'
+                    : 'You can attach a different history record as supporting evidence.'
+                }}
+              </p>
+            }
+            <button
+              type="submit"
+              [disabled]="!replacement || (replacement === 'reference_corrected' && !supporting)"
+            >
+              Append correction
+            </button>
+            <button type="button" (click)="discardCorrection()">Cancel correction</button>
+          </fieldset>
+        </form>
+      }
+    }
+  </section>
+}

@@ -113,6 +113,17 @@ export class ProjectWorkspaceComponent implements OnInit, OnDestroy, AfterViewCh
     );
     this.refresh();
   }
+  get historyMissionId(): string {
+    if (
+      !this.navigation ||
+      this.navigation.getAll('project_id').length !== 1 ||
+      this.navigation.get('project_id') !== this.workspace.projectId ||
+      this.navigation.getAll('mission_history').length !== 1
+    )
+      return '';
+    const id = this.navigation.get('mission_history') ?? '';
+    return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ? id : '';
+  }
   refresh(): void {
     this.subscriptions.add(this.workspace.refresh(this.preferredProject).subscribe());
   }
@@ -122,7 +133,12 @@ export class ProjectWorkspaceComponent implements OnInit, OnDestroy, AfterViewCh
     this.reviewDataset = null;
     this.trainingDataset = null;
     this.workspace.select(projectId);
-    this.navigate({ project_id: projectId || null, dataset_id: null, view: null });
+    this.navigate({
+      project_id: projectId || null,
+      dataset_id: null,
+      view: null,
+      mission_history: null,
+    });
   }
   showPanel(dataset: any, view: 'training' | 'review'): void {
     if (
@@ -137,6 +153,7 @@ export class ProjectWorkspaceComponent implements OnInit, OnDestroy, AfterViewCh
       project_id: this.workspace.projectId,
       dataset_id: dataset.id,
       view,
+      mission_history: null,
     });
   }
   closePanel(): void {

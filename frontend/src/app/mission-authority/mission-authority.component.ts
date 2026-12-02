@@ -11,6 +11,7 @@ import {
   OnChanges,
   OnDestroy,
 } from '@angular/core';
+import { MissionHistoryComponent } from './mission-history.component';
 import { MissionGrantsComponent } from './mission-grants.component';
 import { FormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
@@ -21,7 +22,7 @@ import { ActionRule, AuthorityVersion, Layer, Limit, MissionDirectory } from './
 @Component({
   selector: 'app-mission-authority',
   standalone: true,
-  imports: [FormsModule, KeyValuePipe, MissionGrantsComponent],
+  imports: [FormsModule, KeyValuePipe, MissionGrantsComponent, MissionHistoryComponent],
   templateUrl: './mission-authority.component.html',
   styleUrl: './mission-authority.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,8 +30,11 @@ import { ActionRule, AuthorityVersion, Layer, Limit, MissionDirectory } from './
 export class MissionAuthorityComponent implements OnChanges, OnDestroy {
   @Input({ required: true }) projectId = '';
   @Input({ required: true }) membershipRevision = '';
+  @Input() historyMissionId = '';
 
   @ViewChild('toggleButton') private toggleButton?: ElementRef<HTMLButtonElement>;
+
+  @ViewChild(MissionGrantsComponent) private grants?: MissionGrantsComponent;
 
   open = false;
   loading = false;
@@ -59,6 +63,10 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
 
   ngOnChanges(): void {
     this.reset();
+    if (this.historyMissionId) {
+      this.open = true;
+      this.loadDirectory(this.historyMissionId);
+    }
   }
 
   ngOnDestroy(): void {
@@ -159,6 +167,19 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
             'This mission version could not be loaded. Check your access and reload the policy list.',
           ),
       });
+  }
+
+  inspectGrant(id: string): void {
+    const train = this.version?.effective_rules.findIndex(
+      (rule) => rule.stage === 'modeling' && rule.action === 'train',
+    );
+    if (train === undefined || train < 0) {
+      this.error = 'The training rule for this recorded grant is unavailable in this mission.';
+      return;
+    }
+    this.selectRule(train);
+    this.changeDetector.detectChanges();
+    this.grants?.inspectSource(id);
   }
 
   selectRule(index: number): void {

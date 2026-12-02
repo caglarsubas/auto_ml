@@ -135,6 +135,26 @@ describe('Mission execution authority', () => {
     expect(component.pending).toBeUndefined();
   });
 
+  it('keeps the requested source ID and keyboard focus through older grant pages', async () => {
+    component.inspectSource('older-source');
+    http.expectOne(grantsUrl).flush({ ...directory, next_cursor: 'older' });
+    fixture.detectChanges();
+    expect(component.grant).toBeUndefined();
+    expect(fixture.nativeElement.textContent).toContain('Looking for proposal older-source');
+    const older = document.activeElement as HTMLButtonElement;
+    expect(older.textContent).toContain('Older grants');
+    older.click();
+    http.expectOne(grantsUrl + '?before=older').flush({
+      ...directory,
+      grants: [grant, { ...grant, grant_id: 'older-source' }],
+    });
+    await fixture.whenStable();
+    const control = fixture.nativeElement.querySelector('#mission-grant-id') as HTMLSelectElement;
+    expect(control.value).toBe('older-source');
+    expect(document.activeElement).toBe(control);
+    expect(component.sourceId).toBe('');
+  });
+
   it('requires an explicit rationale and effect; keeps absent alternatives empty', () => {
     http.expectOne(grantsUrl).flush(directory);
     component.rationale = '   ';

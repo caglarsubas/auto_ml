@@ -83,6 +83,7 @@ SPECIAL = {
     "mission-contract-list",
     "mission-contract-detail",
     "mission-grant-list",
+    "mission-history",
     "package-review-detail",
     "package-review-receipt",
     "job-detail",
@@ -170,6 +171,19 @@ def authorize(request, view):
         except (AssistantActionApproval.DoesNotExist, ValueError, TypeError, ValidationError):
             raise projects.ProjectDenied("action_approval_unavailable") from None
         supplied.append(record.file_id)
+    elif name == "mission-history":
+        from access_control.models import MissionContractVersion
+
+        # Correction authority is checked separately. Retain the dataset binding
+        # as well as project membership for the final response checkpoint.
+        operation = "read"
+        project_id = view.kwargs["project_id"]
+        scopes.append(projects.membership(request.user.pk, project_id, operation))
+        mission_dataset = MissionContractVersion.objects.filter(
+            pk=view.kwargs["version_id"], event__project_id=project_id, event__operation="mission_spec",
+        ).values_list("receipt__dataset_id", flat=True).first()
+        if mission_dataset is not None:
+            supplied.append(mission_dataset)
     elif name == "mission-grant-list":
         operation = "write" if body.get("operation") == "propose" else "read"
         scopes.append(projects.membership(request.user.pk, view.kwargs["project_id"], operation))
