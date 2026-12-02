@@ -56,6 +56,40 @@
               step="1"
               [(ngModel)]="minutes"
             />
+            <label for="proposal-rationale">Why is this training needed?</label>
+            <textarea
+              id="proposal-rationale"
+              name="rationale"
+              rows="2"
+              required
+              maxlength="500"
+              [(ngModel)]="rationale"
+            ></textarea>
+            <label for="proposal-effect">What do you expect this run to produce?</label>
+            <textarea
+              id="proposal-effect"
+              name="expectedEffect"
+              rows="2"
+              required
+              maxlength="500"
+              [(ngModel)]="expectedEffect"
+            ></textarea>
+            <label for="proposal-alternatives">Alternatives you considered (optional)</label>
+            <p id="alternatives-help">
+              Enter one per line, up to five. Use project-safe descriptions.
+            </p>
+            <textarea
+              id="proposal-alternatives"
+              name="alternatives"
+              rows="2"
+              aria-describedby="alternatives-help"
+              [(ngModel)]="alternativesText"
+            ></textarea>
+            @if (alternatives.length > 5) {
+              <p role="alert">Enter at most five alternatives.</p>
+            } @else if (alternativesTooLong) {
+              <p role="alert">Keep each alternative to 500 characters or fewer.</p>
+            }
             <p>Each use must match the saved dataset, prediction declaration and training plan.</p>
             <button type="submit" [disabled]="!validProposal">Request independent approval</button>
           </fieldset>
@@ -100,6 +134,44 @@
         <p>{{ g.reason }}</p>
       }
       <dl>
+        @if (g.proposal_context; as context) {
+          <dt>Proposal rationale</dt>
+          <dd>{{ context.rationale }}</dd>
+          <dt>Expected effect</dt>
+          <dd>{{ context.expected_effect }}</dd>
+          <dt>Rationale source</dt>
+          <dd>
+            {{
+              context.source === 'developer'
+                ? 'Entered by the developer'
+                : 'Saved mission declaration'
+            }}
+          </dd>
+          <dt>Alternatives considered</dt>
+          <dd>
+            @if (context.alternatives.length) {
+              <ul>
+                @for (alternative of context.alternatives; track $index) {
+                  <li>{{ alternative }}</li>
+                }
+              </ul>
+            } @else {
+              None recorded
+            }
+          </dd>
+        } @else {
+          <dt>Proposal rationale</dt>
+          <dd>Unavailable in this historical receipt.</dd>
+        }
+        @if (g.decision_rationale) {
+          <dt>Reason for {{ decisionLabel(g.operation) }}</dt>
+          <dd>
+            {{ g.decision_rationale }}
+            @if (g.publication_authority; as signer) {
+              (account {{ signer.actor_id }})
+            }
+          </dd>
+        }
         <dt>Action and data</dt>
         <dd>Native training on development dataset {{ mission.document.dataset_id }}</dd>
         <dt>Issued to</dt>
@@ -156,12 +228,52 @@
         <p>
           Current grant event <code>{{ g.receipt_sha256 }}</code>
         </p>
+        @if (g.proposal_evidence; as evidence) {
+          <p>
+            Development dataset <code>{{ evidence.dataset_sha256 }}</code>
+          </p>
+          <p>
+            Prediction declaration <code>{{ evidence.prediction_contract_sha256 }}</code>
+          </p>
+          <p>
+            Native training plan <code>{{ evidence.training_sha256 }}</code>
+          </p>
+          <p>Oversight mode set by {{ evidence.mode_origin }}</p>
+          <p>
+            Installation policy <code>{{ evidence.installation_policy_sha256 }}</code>
+          </p>
+          <p>
+            Project policy <code>{{ evidence.project_policy_sha256 }}</code>
+          </p>
+          <p>
+            Resolved oversight policy <code>{{ evidence.resolution_sha256 }}</code>
+          </p>
+        }
         @if (g.exact_job_id) {
           <p>
             Exact job ID <code>{{ g.exact_job_id }}</code>
           </p>
         }
       </details>
+      @if (g.can_approve || g.can_reject || g.can_abandon || g.can_check_in || g.can_revoke) {
+        <label for="grant-decision-reason">Decision reason</label>
+        <p id="decision-reason-help">
+          @if (g.can_reject || g.can_abandon) {
+            Enter a reason to {{ g.can_reject ? 'reject' : 'withdraw' }} this proposal.
+          } @else {
+            Optional.
+          }
+          Your reason is saved with this decision and visible to project members.
+        </p>
+        <textarea
+          id="grant-decision-reason"
+          rows="2"
+          maxlength="500"
+          aria-describedby="decision-reason-help"
+          [(ngModel)]="decisionReason"
+          [disabled]="busy || !!pending"
+        ></textarea>
+      }
       @if (g.can_approve) {
         <label
           ><input type="checkbox" [(ngModel)]="confirmed" [disabled]="busy || !!pending" />
@@ -179,12 +291,30 @@
           }}
         </button>
       }
+      @if (g.can_reject) {
+        <button
+          type="button"
+          [disabled]="busy || !!pending || !decisionReason.trim()"
+          (click)="decide('reject')"
+        >
+          Reject proposal
+        </button>
+      }
+      @if (g.can_abandon) {
+        <button
+          type="button"
+          [disabled]="busy || !!pending || !decisionReason.trim()"
+          (click)="decide('abandon')"
+        >
+          Withdraw proposal
+        </button>
+      }
       @if (g.can_check_in) {
         <button type="button" [disabled]="busy || !!pending" (click)="decide('check_in')">
           Record supervisor check-in
         </button>
       }
-      @if (g.can_revoke) {
+      @if (g.can_revoke && !g.can_abandon) {
         <p id="revoke-grant-effect">
           Revoking stops further training and cancels active jobs under this grant.
         </p>
@@ -225,6 +355,7 @@
               <th scope="col">Job</th>
               <th scope="col">State</th>
               <th scope="col">Reason</th>
+              <th scope="col">Decision record</th>
             </tr>
           </thead>
           <tbody>
@@ -235,7 +366,28 @@
                 </th>
                 <td>{{ job.state }}</td>
                 <td>{{ job.reason_code || '—' }}</td>
+                <td>
+                  <button
+                    type="button"
+                    [attr.aria-expanded]="expandedJob === job.id"
+                    (click)="expandedJob = expandedJob === job.id ? '' : job.id"
+                  >
+                    View evidence
+                  </button>
+                </td>
               </tr>
+              @if (expandedJob === job.id) {
+                <tr>
+                  <td colspan="4">
+                    <app-mission-job-evidence
+                      [projectId]="projectId"
+                      [jobId]="job.id"
+                      [revision]="job.revision"
+                      [grantId]="g.grant_id"
+                    />
+                  </td>
+                </tr>
+              }
             }
           </tbody>
         </table>

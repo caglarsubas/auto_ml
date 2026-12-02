@@ -51,6 +51,16 @@ def _receipt_stream(receipt, project_id):
     return _stream(receipt["kind"], project_id)
 
 
+def _grant_decision_event(receipt, sha):
+    """A compact independent index of the decision that produced this grant version."""
+    op = receipt["operation"]
+    return {"operation": op, "grant_id": receipt["grant_id"], "mission_version_id": receipt["mission_version_id"],
+            "acting_role": receipt["publication_authority"]["role"],
+            "proposal_sha256": sha if op == "propose" else receipt["proposal_sha256"],
+            "previous_receipt_sha256": receipt.get("previous_receipt_sha256"),
+            "approval_sha256": sha if op == "approve" else receipt.get("approval_sha256")}
+
+
 def _read(row):
     receipt = row.receipt
     event = row.event
@@ -60,6 +70,13 @@ def _read(row):
             or row.stream != _receipt_stream(receipt, event.project_id)
             or not isinstance(event.resource, dict) or event.resource.get("receipt_sha256") != row.receipt_sha256):
         raise ContractConflict("Contract evidence failed its integrity check.")
+    if receipt["kind"] == "mission_grant" and receipt.get("decision_record_version") == 1:
+        authority = receipt["publication_authority"]
+        if (event.resource.get("decision") != _grant_decision_event(receipt, row.receipt_sha256)
+                or event.authority_source != authority["source"] or not isinstance(event.actor_snapshot, dict)
+                or event.actor_snapshot.get("id") != authority["actor_id"]
+                or event.actor_id is not None and event.actor_id != authority["actor_id"]):
+            raise ContractConflict("The grant decision and its authority event disagree.")
     return {**receipt, "receipt_sha256": row.receipt_sha256}
 
 
@@ -187,6 +204,8 @@ def _append(identifier, request_sha, envelope, prior, *, project_id=None, actor=
     sha = contracts.contract_digest(receipt)
     event.resource = {"receipt_sha256": sha, "document_sha256": receipt["sha256"],
                       "sequence": receipt["sequence"]}
+    if kind == "mission_grant" and receipt.get("decision_record_version") == 1:
+        event.resource["decision"] = _grant_decision_event(receipt, sha)
     if "dataset_id" in receipt:
         # Existing retention controls preserve source inputs once there is linked evidence.
         event.resource["file_id"] = receipt["dataset_id"]

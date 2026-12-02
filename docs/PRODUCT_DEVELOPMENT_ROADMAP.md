@@ -1,6 +1,6 @@
 # DeclarAI product development roadmap
 
-Updated 2026-12-01. Generated from `product-roadmap.json`; edit the ledger and run `python3 scripts/render_product_roadmap.py`.
+Updated 2026-12-02. Generated from `product-roadmap.json`; edit the ledger and run `python3 scripts/render_product_roadmap.py`.
 
 Build a developer-first, declarative tabular-ML platform that executes bounded modeling missions through specialized workers and independent confirmers. Accepted business and oversight declarations govern execution; every consequential decision and model carries attributable, reproducible evidence. Credit risk is first; classification and regression remain reusable.
 
@@ -108,7 +108,7 @@ Remaining acceptance work across all26 current outcomes; a refinement inventory,
 
 Priorities: P0 correctness, security and operating foundations; P1 reviewable baseline/pilot; P2 credit and ongoing use; P3 selective research/expansion. Ready has no unmet prerequisites; waiting has unfinished task dependencies; blocked has a recorded external input, failure or reserved approval. In progress names an owned packet. Done requires qualified packet evidence; it does not close an outcome.
 
-Inventory: 66 tasks; ready: 2 (3.0%); in_progress: 0 (0.0%); waiting: 26 (39.4%); blocked: 6 (9.1%); done: 32 (48.5%).
+Inventory: 66 tasks; ready: 3 (4.5%); in_progress: 0 (0.0%); waiting: 24 (36.4%); blocked: 6 (9.1%); done: 33 (50.0%).
 
 Current remaining-scope inventory; task counts are not effort, release readiness or a guarantee that discovery adds no work.
 
@@ -640,7 +640,7 @@ Bind exact or bounded approvals and standing authority with expiry, intervention
 
 ### D19-T01 — Persist missions, scoped workers and common budgets
 
-**Priority / status:** P1 / waiting. **Owner:** Platform/Backend/Security. **Outcomes:** D19.
+**Priority / status:** P1 / ready. **Owner:** Platform/Backend/Security. **Outcomes:** D19.
 
 Extend shared execution services with mission checkpoints, pause/cancel and one budget across retries/children.
 
@@ -764,7 +764,7 @@ Exercise effective view/row-security/project scopes, rotation/revocation, extrac
 
 ### D26-T01 — Persist proposals and authority atomically with transitions
 
-**Priority / status:** P1 / ready. **Owner:** Backend/Security/Product/Independent Review. **Outcomes:** D26.
+**Priority / status:** P1 / done. **Owner:** Backend/Security/Product/Independent Review. **Outcomes:** D26.
 
 Record consequential proposals before execution and append attributable outcomes/resources/findings for all terminal states.
 
@@ -774,9 +774,11 @@ Record consequential proposals before execution and append attributable outcomes
 
 **Source / rationale:** Remaining acceptance scope from D26; existing tested foundation is reused, not rebuilt.
 
+**Packet / evidence:** P193; [Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)
+
 ### D26-T02 — Qualify access-controlled append-only decision history
 
-**Priority / status:** P1 / waiting. **Owner:** Backend/Security/Product/Independent Review. **Outcomes:** D26.
+**Priority / status:** P1 / ready. **Owner:** Backend/Security/Product/Independent Review. **Outcomes:** D26.
 
 Implement reconnect/replay, redaction and appended corrections without erasing accountability.
 
@@ -2910,6 +2912,16 @@ Bind exact and bounded human approval or a supervised standing grant to the decl
 
 **Remaining:** D19 covers broader mission orchestration, D26 covers consequential decision history, and each additional executable adapter needs its own qualification.
 
+### P193 — Record mission proposals, decisions and job transitions atomically
+
+**Packet status:** tested. **Mapped outcomes:** D26.
+
+Record why a native training action was proposed, the alternatives the developer considered, the decision that authorized or declined it, and the actual outcome. Persist the evidence and its state change in the same database transaction.
+
+**Evidence:** [Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)
+
+**Remaining:** D26-T02 owns full history replay, redaction and appended corrections. D19 and D21 cover broader mission orchestration and live supervision.
+
 **Release qualification:** open. Design-partner acceptance and value gates: not_performed / not_performed.
 
 **Bounded agentic pilot prerequisites:** D01, D02, D03, D04, D05, D06, D07, D08, D09, D12, D18, D19, D20, D21, D22, D25, D26.
@@ -3018,7 +3030,7 @@ Security/platform work may progress alongside M1; release qualification requires
 | D18 | Mission contracts and configurable oversight | in_progress | D01, D04, D06, D08 | Backend/Security/Product |
 | D19 | Durable agent orchestration on shared execution services | planned | D07, D08, D18, D26 | Platform/Backend/Security |
 | D25 | Upload and PostgreSQL private snapshot intake | planned | D01, D02, D04, D06, D07, D18, D26 | Backend/Platform/Security/Data Owner |
-| D26 | Authoritative decision history and user accountability | planned | D04, D06, D07, D18 | Backend/Security/Product/Independent Review |
+| D26 | Authoritative decision history and user accountability | in_progress | D04, D06, D07, D18 | Backend/Security/Product/Independent Review |
 
 ### D06 Identity and data governance
 
@@ -3099,6 +3111,10 @@ Persist each consequential proposal before execution with concise rationale, act
 **Acceptance:** Every consequential action has a prior decision/authority event and attributable outcome. State transitions and authoritative events persist together; audit-store failure blocks consequential transitions. Access-controlled append-only history reconnects/replays completely, corrections append rather than erase, and job state remains distinct from scientific/policy eligibility. Sensitive data is redacted while accountability survives.
 
 **Source mapping:** Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR03; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR04; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR07; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR08; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR09.
+
+**Progress:** P193 binds each enrolled native training job to its saved proposal and authorizing decision. Grant dispositions, worker transitions and terminal evidence commit with their corresponding state. D26-T02 covers complete authorized replay, redaction and appended corrections.
+
+**Evidence:** [Atomic mission decisions and qualification](MISSION_DECISION_RECORDS.md)
 
 **Milestone gate:** Private deployment passes threat-model and recovery checks; expert Python isolation is mandatory for the first governed release.
 

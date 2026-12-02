@@ -17,9 +17,9 @@ Grant operations use the authenticated project endpoint `/api/projects/{project_
 | Operation | Required fields alongside `operation` and `request_id` |
 | --- | --- |
 | `propose` | The exact `mission_receipt_sha256`, `grant_type` (`exact`, `bounded`, or `standing`), integer `max_uses`, and timezone-aware `expires_at`. |
-| `approve`, `check_in`, `revoke` | The `grant_id` and `expected_receipt_sha256` from the latest displayed event. |
+| `approve`, `check_in`, `revoke`, `reject`, `abandon` | The `grant_id` and `expected_receipt_sha256` from the latest displayed event. |
 
-Each decision adds an attributable receipt. The approval fingerprint remains stable across supervisor check-ins, while each event has a new current receipt fingerprint. An altered retry or stale decision conflicts. Re-read the directory before making another decision.
+Rejection and withdrawal require a decision rationale. The [atomic decision workflow](MISSION_DECISION_RECORDS.md) describes proposal context, human dispositions and job outcomes. Each decision adds an attributable receipt. The approval fingerprint remains stable across supervisor check-ins, while each event has a new current receipt fingerprint. An altered retry or stale decision conflicts. Re-read the directory before making another decision.
 
 The developer submits the reviewed native plan to `POST /api/jobs/datasets/{dataset_id}/?project_id={project_id}` with its original training options, input and training digests, and a `mission_authority` object containing `grant_id` and the approved `grant_sha256`. For an exact grant, use the server's `exact_job_id` as the job request ID. The MCP catalog exposes no grant issuance, approval or native grant execution tool.
 
