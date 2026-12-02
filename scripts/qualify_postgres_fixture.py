@@ -674,7 +674,7 @@ def main():
                     "--max-worker-restart=0",
                     # Still create and migrate fresh worker databases. Dispose
                     # of both databases with their verified scratch container.
-                    *(["--reuse-db", "--create-db"] if scratch_test_database else []),
+                    *(["--reuse-db", "--create-db", "-p", "tests.native_flush_metadata"] if scratch_test_database else []),
                     f"--postgresql-isolation-report=../{relative}/postgresql-isolation.json",
                     "-m",
                     "unit or functional or regression or integration or uat",
