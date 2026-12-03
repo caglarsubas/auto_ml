@@ -151,17 +151,21 @@ def record_phase(identifier, token, deadline, phase, result=None):
 
 def dispatch_candidates(due):
     """Paused work must not occupy the bounded dispatch page. Claim rechecks under lock."""
-    from django.db.models import CharField, OuterRef, Subquery, Value
-    from django.db.models.fields.json import KeyTextTransform, KeyTransform
+    from django.db.models import CharField, Exists, OuterRef, Subquery, Value
+    from django.db.models.fields.json import KeyTextTransform
     from django.db.models.functions import Concat
     from access_control.models import MissionContractVersion
 
-    binding = KeyTransform("mission_authority", OuterRef("specification"))
-    stream = Concat(Value("control:"), KeyTextTransform("mission_version_id", binding), output_field=CharField())
+    # A reservation is indexed by job ID and records the immutable mission ID.
+    # Ordinary recovery can therefore skip opaque job specifications entirely.
+    from execution_jobs.mission_execution import RESERVATION
+
+    stream = Concat(Value("control:"), KeyTextTransform("mission_version_id", OuterRef("detail")), output_field=CharField())
     latest = MissionContractVersion.objects.filter(stream=stream).order_by("-sequence").annotate(
         control=KeyTextTransform("state", "receipt")).values("control")[:1]
-    return list(due.alias(control=Subquery(latest, output_field=CharField())).exclude(
-        control__in=("paused", "cancelled"), control__isnull=False).values_list("pk", flat=True)[:100])
+    held = JobEvent.objects.filter(job_id=OuterRef("pk"), event_type=RESERVATION).alias(
+        control=Subquery(latest, output_field=CharField())).filter(control__in=("paused", "cancelled"))
+    return list(due.filter(~Exists(held)).values_list("pk", flat=True)[:100])
 
 
 @contextmanager

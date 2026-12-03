@@ -665,7 +665,7 @@ def checkpoint(identifier, token, deadline, *, mission_expected=False):
     # in recheck_execution rather than loading this job's unrelated payloads.
     job = _checkpoint_row(identifier, (
         "id", "state", "lease_token", "lease_until", "expires_at", "authority",
-        "specification", "project", "dataset", "source_dataset", "attempts",
+        "specification", "project", "dataset", "source_dataset",
     ))
     _checkpoint_guards(job, token, deadline)
     # The claimed specification tells the worker when a mission reference is
@@ -934,6 +934,9 @@ def dispatch_once(*, should_stop=None):
             break
         # An already dispatched message must pass the same fence at worker claim.
         with mission_workers.delivery_guard(identifier) as allowed:
+            # A stop can arrive while waiting for the mission lock or checking enrollment.
+            if stopped():
+                break
             if not allowed:
                 continue
             try:

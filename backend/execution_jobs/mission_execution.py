@@ -235,7 +235,9 @@ def recheck(job, *, lock=False):
         # A recovered lease must still observe the wall-clock deadline signed on first claim.
         start = JobEvent.objects.filter(job_id=job.pk, event_type="started").values_list("detail", flat=True).first()
         decision = start.get("decision") if isinstance(start, dict) else None
-        if job.attempts or start is not None:
+        # Running work always requires its first claim. Its numerical checkpoints
+        # can verify that receipt without reading the attempt counter.
+        if job.state != "queued" or start is not None or job.attempts:
             if (not isinstance(decision, dict) or start.get("decision_sha256") != digest(decision)
                     or decision.get("worker_id") != worker["worker_id"] or decision.get("attempt") != 1
                     or decision.get("worker_expires_at") != job.expires_at.isoformat()):
