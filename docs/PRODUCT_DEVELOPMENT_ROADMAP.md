@@ -1,6 +1,6 @@
 # DeclarAI product development roadmap
 
-Updated 2026-12-02. Generated from `product-roadmap.json`; edit the ledger and run `python3 scripts/render_product_roadmap.py`.
+Updated 2026-12-03. Generated from `product-roadmap.json`; edit the ledger and run `python3 scripts/render_product_roadmap.py`.
 
 Build a developer-first, declarative tabular-ML platform that executes bounded modeling missions through specialized workers and independent confirmers. Accepted business and oversight declarations govern execution; every consequential decision and model carries attributable, reproducible evidence. Credit risk is first; classification and regression remain reusable.
 
@@ -108,7 +108,7 @@ Remaining acceptance work across all26 current outcomes; a refinement inventory,
 
 Priorities: P0 correctness, security and operating foundations; P1 reviewable baseline/pilot; P2 credit and ongoing use; P3 selective research/expansion. Ready has no unmet prerequisites; waiting has unfinished task dependencies; blocked has a recorded external input, failure or reserved approval. In progress names an owned packet. Done requires qualified packet evidence; it does not close an outcome.
 
-Inventory: 66 tasks; ready: 3 (4.5%); in_progress: 0 (0.0%); waiting: 23 (34.8%); blocked: 6 (9.1%); done: 34 (51.5%).
+Inventory: 66 tasks; ready: 3 (4.5%); in_progress: 0 (0.0%); waiting: 22 (33.3%); blocked: 6 (9.1%); done: 35 (53.0%).
 
 Current remaining-scope inventory; task counts are not effort, release readiness or a guarantee that discovery adds no work.
 
@@ -640,7 +640,7 @@ Bind exact or bounded approvals and standing authority with expiry, intervention
 
 ### D19-T01 — Persist missions, scoped workers and common budgets
 
-**Priority / status:** P1 / ready. **Owner:** Platform/Backend/Security. **Outcomes:** D19.
+**Priority / status:** P1 / done. **Owner:** Platform/Backend/Security. **Outcomes:** D19.
 
 Extend shared execution services with mission checkpoints, pause/cancel and one budget across retries/children.
 
@@ -650,9 +650,11 @@ Extend shared execution services with mission checkpoints, pause/cancel and one 
 
 **Source / rationale:** Remaining acceptance scope from D19; existing tested foundation is reused, not rebuilt.
 
+**Packet / evidence:** P195; [Operating a governed training mission](MISSION_EXECUTION.md)
+
 ### D19-T02 — Qualify orchestration failures and ambiguous effects
 
-**Priority / status:** P1 / waiting. **Owner:** Platform/Backend/Security. **Outcomes:** D19.
+**Priority / status:** P1 / ready. **Owner:** Platform/Backend/Security. **Outcomes:** D19.
 
 Recover browser/worker/broker loss without unauthorized or duplicate publication.
 
@@ -2934,6 +2936,16 @@ Recover the original decisions, authority, job events and outcomes of a governed
 
 **Remaining:** D19-T01 extends durable mission execution. D25-T01 covers governed data-source declarations. Future mission actions need their own evidence integration.
 
+### P195 — Control governed training missions and share budgets across jobs
+
+**Packet status:** tested. **Mapped outcomes:** D19.
+
+Track root and child jobs, scoped modeling workers, reservations and checkpoints in the shared execution service. Replay attributable pause, resume and cancellation decisions with their actual effects.
+
+**Evidence:** [Operating a governed training mission](MISSION_EXECUTION.md)
+
+**Remaining:** D19-T02 qualifies orchestration failures and reconciliation of ambiguous effects.
+
 **Release qualification:** open. Design-partner acceptance and value gates: not_performed / not_performed.
 
 **Bounded agentic pilot prerequisites:** D01, D02, D03, D04, D05, D06, D07, D08, D09, D12, D18, D19, D20, D21, D22, D25, D26.
@@ -3040,7 +3052,7 @@ Security/platform work may progress alongside M1; release qualification requires
 | D07 | Durable execution and production packaging | in_progress | D04 | Platform |
 | D08 | Governed assistant and sandboxed expert Python | in_progress | D01, D02, D04, D06, D07 | Security/AI |
 | D18 | Mission contracts and configurable oversight | in_progress | D01, D04, D06, D08 | Backend/Security/Product |
-| D19 | Durable agent orchestration on shared execution services | planned | D07, D08, D18, D26 | Platform/Backend/Security |
+| D19 | Durable agent orchestration on shared execution services | in_progress | D07, D08, D18, D26 | Platform/Backend/Security |
 | D25 | Upload and PostgreSQL private snapshot intake | planned | D01, D02, D04, D06, D07, D18, D26 | Backend/Platform/Security/Data Owner |
 | D26 | Authoritative decision history and user accountability | in_progress | D04, D06, D07, D18 | Backend/Security/Product/Independent Review |
 
@@ -3107,6 +3119,10 @@ Extend the shared Django/PostgreSQL/Celery/Redis execution services with persist
 **Acceptance:** Browser closure, worker/broker crashes, duplicate delivery, budget exhaustion and revocation recover without duplicate publication or unauthorized dispatch. Pause stops dispatch; cancellation records active/partial effects; ambiguous external outcomes are reconciled before retry. Audit-store failure blocks consequential transitions.
 
 **Source mapping:** Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR03; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR07; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR08; Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR09.
+
+**Progress:** P195 records scoped workers, checkpoints, parent jobs and a shared budget for governed native development training. Project members can inspect execution and authorized operators can pause, resume or cancel it. D19-T02 covers failure recovery and reconciliation of ambiguous effects.
+
+**Evidence:** [Operating a governed training mission](MISSION_EXECUTION.md)
 
 ### D25 Upload and PostgreSQL private snapshot intake
 

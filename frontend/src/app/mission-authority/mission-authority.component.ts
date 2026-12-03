@@ -11,6 +11,7 @@ import {
   OnChanges,
   OnDestroy,
 } from '@angular/core';
+import { MissionExecutionComponent } from './mission-execution.component';
 import { MissionHistoryComponent } from './mission-history.component';
 import { MissionGrantsComponent } from './mission-grants.component';
 import { FormsModule } from '@angular/forms';
@@ -22,7 +23,13 @@ import { ActionRule, AuthorityVersion, Layer, Limit, MissionDirectory } from './
 @Component({
   selector: 'app-mission-authority',
   standalone: true,
-  imports: [FormsModule, KeyValuePipe, MissionGrantsComponent, MissionHistoryComponent],
+  imports: [
+    FormsModule,
+    KeyValuePipe,
+    MissionGrantsComponent,
+    MissionHistoryComponent,
+    MissionExecutionComponent,
+  ],
   templateUrl: './mission-authority.component.html',
   styleUrl: './mission-authority.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -167,6 +174,10 @@ export class MissionAuthorityComponent implements OnChanges, OnDestroy {
             'This mission version could not be loaded. Check your access and reload the policy list.',
           ),
       });
+  }
+
+  refreshGrantStatus(): void {
+    this.grants?.refresh(true);
   }
 
   inspectGrant(id: string): void {

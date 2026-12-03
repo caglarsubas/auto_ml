@@ -7,7 +7,7 @@ import sys
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import connection, OperationalError
 from django.utils import timezone
 
 from execution_jobs import service
@@ -120,3 +120,31 @@ def test_actual_os_signal_finishes_only_current_publish_and_restores_handlers(si
     assert receipt["signal"] == signum and receipt["published"] == receipt["finalized"] == 1
     assert receipt["ids"] == ["00000000-0000-0000-0000-000000000001"]
     assert receipt["handlers_restored"] is True and receipt["actual_broker_or_database_used"] is False
+
+
+@pytest.mark.parametrize("mode,expected", [("mission_review", 0), ("mission_publish", 1)])
+def test_mission_dispatch_honors_os_stop_at_locked_review_and_publication(mode, expected):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/native_dispatch_shutdown.py"
+    env = dict(os.environ, PYTHONPATH=str(fixture.parents[2]), PYTHONDONTWRITEBYTECODE="1", PROMETA_DISABLE="1")
+    result = subprocess.run([sys.executable, str(fixture), "SIGTERM", mode], env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(result.stdout)
+    assert receipt["signal"] == "SIGTERM" and receipt["published"] == receipt["finalized"] == expected
+    assert receipt["ids"] == ["00000000-0000-0000-0000-000000000001"][:expected]
+    assert receipt["handlers_restored"] is True and receipt["actual_broker_or_database_used"] is False
+
+
+def test_unreadable_enrollment_never_falls_back_to_unmanaged_publication(world):
+    from execution_jobs import mission_execution
+    from execution_jobs.tasks import run_native_job
+
+    ids, before, events = queued(world)
+    with (patch.object(service, "reconcile", return_value=ids),
+          patch.object(mission_execution, "jobs_with_enrollment", side_effect=OperationalError("unavailable")),
+          patch.object(run_native_job, "apply_async") as publish,
+          pytest.raises(OperationalError)):
+        service.dispatch_once()
+    publish.assert_not_called()
+    assert list(NativeJob.objects.order_by("created_at").values()) == before
+    assert list(JobEvent.objects.order_by("created_at").values()) == events

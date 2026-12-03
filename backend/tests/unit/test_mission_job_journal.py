@@ -1,4 +1,5 @@
 """A governed job and its attributable evidence have exactly one database outcome."""
+import time
 import uuid
 from contextlib import nullcontext
 from copy import copy
@@ -12,7 +13,7 @@ from django.utils import timezone
 from access_control import projects
 from access_control.models import Project, ProjectAuthorityEvent, ProjectMembership
 from declaration.models import Declaration
-from execution_jobs import mission_execution, mission_journal, service
+from execution_jobs import mission_execution, mission_journal, mission_workers, service
 from execution_jobs.models import JobEvent, NativeJob
 from tests.unit.test_durable_training_search import admission, world  # noqa: F401
 from tests.unit.test_mission_grants import change, decision, new_mission
@@ -23,6 +24,12 @@ pytestmark = [pytest.mark.unit, pytest.mark.auth_boundary, pytest.mark.django_db
 
 def history(job):
     return [event["detail"]["decision"] for event in job["events"] if "decision" in event["detail"]]
+
+
+def record_prepared(identifier, token, result):
+    deadline = time.monotonic() + 30
+    mission_workers.record_phase(identifier, token, deadline, "fitting")
+    mission_workers.record_phase(identifier, token, deadline, "result_prepared", result)
 
 
 def state_and_events(pk):
@@ -38,16 +45,17 @@ def test_live_supervision_and_actual_fit_follow_the_frozen_proposal(world):  # n
     receipt = change(world, m, "reviewer", decision(grant, "check_in"))
     service.execute(first["id"])
     result = submit(world, request, 200)
-    assert result["replayed"] and result["revision"] == 4
+    assert result["replayed"] and result["revision"] == 6
     rows = history(result)
     assert [(r["state"], r["previous_state"], r["source"]) for r in rows] == [
         ("queued", None, "developer"), ("running", "queued", "native_worker"),
+        ("running", "running", "native_worker"), ("running", "running", "native_worker"),
         ("succeeded", "running", "native_worker"),
     ]
     assert rows[0]["actor_id"] == world.users["developer"].pk and rows[1]["actor_id"] is None
     assert all(r["proposal_sha256"] == grant["proposal_sha256"] and r["approval_sha256"] == grant["grant_sha256"]
                and r["approving_actor_id"] == world.users["reviewer"].pk for r in rows)
-    assert [r["supervision_event_sha256"] for r in rows] == [grant["receipt_sha256"]] + [receipt["receipt_sha256"]]*2
+    assert [r["supervision_event_sha256"] for r in rows] == [grant["receipt_sha256"]] + [receipt["receipt_sha256"]]*4
     admission = result["events"][0]["detail"]["decision_context"]
     assert admission["dataset_sha256"] == grant["dataset_sha256"] and admission["plan_sha256"] == grant["training_sha256"]
     assert admission["resolution_sha256"] == m["resolution_sha256"] and admission["runtime_sha256"]
@@ -59,7 +67,7 @@ def test_live_supervision_and_actual_fit_follow_the_frozen_proposal(world):  # n
     assert result["review_approved"] is False and result["production_use_approved"] is False
 
 
-@pytest.mark.parametrize("fail_at", ["submitted", "mission_reserved", "started", "cancelled", "blocked", "failed", "succeeded", "requeued"])
+@pytest.mark.parametrize("fail_at", ["submitted", "mission_reserved", "started", "fitting", "result_prepared", "cancelled", "blocked", "failed", "succeeded", "requeued"])
 def test_audit_failure_rolls_back_every_material_path(world, fail_at):  # noqa: F811
     m = new_mission(world)
     grant = approve(world, m)
@@ -68,8 +76,12 @@ def test_audit_failure_rolls_back_every_material_path(world, fail_at):  # noqa: 
     actor = world.users["developer"]
     if fail_at not in {"submitted", "mission_reserved"}:
         submit(world, request)
-    if fail_at in {"blocked", "succeeded", "requeued"}:
+    if fail_at in {"blocked", "succeeded", "requeued", "fitting", "result_prepared"}:
         _, token = service.claim(identifier)
+    if fail_at == "result_prepared":
+        mission_workers.record_phase(identifier, token, time.monotonic() + 30, "fitting")
+    if fail_at == "succeeded":
+        record_prepared(identifier, token, {"fixture": True})
     if fail_at == "failed":
         NativeJob.objects.filter(pk=identifier).update(expires_at=timezone.now()-timedelta(seconds=1))
     if fail_at == "requeued":
@@ -93,6 +105,8 @@ def test_audit_failure_rolls_back_every_material_path(world, fail_at):  # noqa: 
                     service.cancel(actor, identifier, {"action": "cancel"})
                 elif fail_at == "requeued":
                     service.reconcile()
+                elif fail_at in {"fitting", "result_prepared"}:
+                    mission_workers.record_phase(identifier, token, time.monotonic() + 30, fail_at, {"fixture": True})
                 else:
                     service.finish(identifier, token, fail_at, "job_training_or_budget_invalid" if fail_at == "blocked" else "",
                                    result={"fixture": True} if fail_at == "succeeded" else None)
@@ -162,6 +176,7 @@ def test_inconsistent_restored_state_or_attribution_cannot_be_reported(world, fa
         JobEvent.objects.filter(pk=original.pk).update(actor_snapshot={"id": world.users["reviewer"].pk})
     else:
         _, token = service.claim(identifier)
+        record_prepared(identifier, token, {"fixture": True})
         service.finish(identifier, token, "succeeded", result={"fixture": True})
         other_result = {"different": True}
         # Both job fields agree. The reservation's independently recorded result does not.
@@ -175,6 +190,7 @@ def test_terminal_window_is_checked_after_result_and_journal_write(world):  # no
     grant = approve(world, m)
     identifier = submit(world, governed_request(world, grant))["id"]
     _, token = service.claim(identifier)
+    record_prepared(identifier, token, {"discard": True})
     original = JobEvent.save
     expired = False
     current = timezone.now()
@@ -206,6 +222,8 @@ def test_legacy_events_remain_inspectable_without_manufactured_decisions(world):
         service.read(world.users["reviewer"], identifier)
     # The actual pre-D26 runtime did not pin the decision journal implementation.
     del spec["runtime"]["sources"]["execution_jobs/mission_journal.py"]
+    del spec["runtime"]["sources"][mission_workers.SOURCE]
+    del spec["worker"]
     NativeJob.objects.filter(pk=identifier).update(specification=spec)
     result = service.read(world.users["reviewer"], identifier)
     assert result["state"] == "queued" and not history(result)

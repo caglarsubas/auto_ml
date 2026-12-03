@@ -84,6 +84,7 @@ SPECIAL = {
     "mission-contract-detail",
     "mission-grant-list",
     "mission-history",
+    "mission-execution",
     "package-review-detail",
     "package-review-receipt",
     "job-detail",
@@ -171,10 +172,10 @@ def authorize(request, view):
         except (AssistantActionApproval.DoesNotExist, ValueError, TypeError, ValidationError):
             raise projects.ProjectDenied("action_approval_unavailable") from None
         supplied.append(record.file_id)
-    elif name == "mission-history":
+    elif name in {"mission-history", "mission-execution"}:
         from access_control.models import MissionContractVersion
 
-        # Correction authority is checked separately. Retain the dataset binding
+        # Operation-specific authority is checked in the view. Retain the dataset binding
         # as well as project membership for the final response checkpoint.
         operation = "read"
         project_id = view.kwargs["project_id"]

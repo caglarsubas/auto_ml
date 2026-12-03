@@ -24,7 +24,7 @@ from deployment.evidence import parse_metadata, verify_bundle
 from deployment.reviews import digest, lock_authority
 from deployment.scoring_receipts import require_digest
 from execution_jobs.models import QueueLock, NativeJob, JobEvent
-from execution_jobs import csv_scoring, training_search, training_scoring, native_assessment, legacy_execution, mission_execution, mission_journal
+from execution_jobs import csv_scoring, training_search, training_scoring, native_assessment, legacy_execution, mission_execution, mission_journal, mission_workers
 from modeling.execution_artifacts import projection_lock
 
 ACTIVE = {"running", "cancel_requested"}
@@ -104,7 +104,8 @@ def runtime(kind=KIND):
                      "access_control/project_http.py"):
             result["sources"][name] = hashlib.sha256((Path(settings.BASE_DIR) / name).read_bytes()).hexdigest()
     if kind == training_search.KIND:
-        for name in ("execution_jobs/mission_execution.py", "execution_jobs/mission_journal.py", "access_control/mission_grants.py",
+        for name in ("execution_jobs/mission_execution.py", "execution_jobs/mission_journal.py", mission_workers.SOURCE,
+                     "access_control/mission_grants.py", "access_control/mission_operations.py",
                      "access_control/mission_records.py", "access_control/mission_contracts.py"):
             result["sources"][name] = hashlib.sha256((Path(settings.BASE_DIR) / name).read_bytes()).hexdigest()
     if kind == native_assessment.KIND:
@@ -564,6 +565,12 @@ def claim(identifier):
         grant = None
         try:
             grant = mission_execution.boundary_grant(job)
+            if grant:
+                state = mission_execution.control_state(job.project_id, grant)
+                if state == "paused":
+                    return None
+                if state != "active":
+                    raise JobConflict("mission_cancelled")
             recheck_execution(job)
         except (projects.ProjectDenied, ObjectDoesNotExist):
             close(job, "blocked", "job_authority_changed", metadata_only=True)
@@ -709,6 +716,8 @@ def finish(identifier, token, state, reason="", result=None, *, deadline=None):
             execution_scope_bindings(job)
             actor = get_user_model().objects.get(pk=job.authority["actor_id"])
             grant = mission_execution.boundary_grant(job)
+            if grant and mission_execution.control_state(job.project_id, grant) == "cancelled":
+                raise JobConflict("mission_cancelled")
             lock_authority(actor, job.dataset_id, None)
             if job.source_dataset_id is not None:
                 lock_authority(actor, job.source_dataset_id, None)
@@ -817,7 +826,11 @@ def execute(identifier):
             finish(identifier, token, 'succeeded', result=result, deadline=deadline)
             return
         if spec["kind"] == training_search.KIND:
+            if spec.get("worker"):
+                mission_workers.record_phase(identifier, token, deadline, "fitting")
             result = training_search.train(job, check)
+            if spec.get("worker"):
+                mission_workers.record_phase(identifier, token, deadline, "result_prepared", result)
             finish(identifier, token, "succeeded", result=result, deadline=deadline)
             return
         if spec["kind"] == native_assessment.KIND:
@@ -883,7 +896,7 @@ def reconcile():
         )
         for job in jobs.select_for_update().filter(state__in=ACTIVE, lease_until__lte=now):
             if job.state == "cancel_requested":
-                reason = "mission_grant_revoked" if job.reason_code == "mission_grant_revoked" else "actor_cancelled_after_lease"
+                reason = job.reason_code if job.reason_code in {"mission_grant_revoked", "mission_cancelled"} else "actor_cancelled_after_lease"
                 close(job, "cancelled", reason, metadata_only=True, source="queue_recovery")
             elif job.attempts >= LIMITS["attempts"] or job.expires_at <= now:
                 close(job, "failed", "job_attempts_exhausted", metadata_only=True, source="queue_recovery")
@@ -901,11 +914,8 @@ def reconcile():
                        update_fields=["state", "lease_token", "lease_until", "next_dispatch", "revision"])
         for job in jobs.select_for_update().filter(state="queued", expires_at__lte=now):
             close(job, "failed", "job_expired", metadata_only=True, source="queue_recovery")
-        return list(
-            NativeJob.objects.filter(state="queued", next_dispatch__lte=now)
-            .order_by("created_at", "pk")
-            .values_list("pk", flat=True)[:100]
-        )
+        due = NativeJob.objects.filter(state="queued", next_dispatch__lte=now).order_by("created_at", "pk")
+        return mission_workers.dispatch_candidates(due)
 
 
 def dispatch_once(*, should_stop=None):
@@ -922,13 +932,18 @@ def dispatch_once(*, should_stop=None):
     for identifier in reconcile():
         if stopped():
             break
-        try:
-            # Commit exists before publish. Duplicate delivery is intentional and
-            # harmless; the metadata lease, not Celery task ID, controls execution.
-            run_native_job.apply_async(args=[str(identifier)], retry=False)
-        except Exception:
-            unavailable += 1
-            break  # Never surface connection strings in API, receipts or logs.
+        # An already dispatched message must pass the same fence at worker claim.
+        with mission_workers.delivery_guard(identifier) as allowed:
+            # A stop can arrive while waiting for the mission lock or checking enrollment.
+            if stopped():
+                break
+            if not allowed:
+                continue
+            try:
+                run_native_job.apply_async(args=[str(identifier)], retry=False)
+            except Exception:
+                unavailable += 1
+                break  # Never surface connection strings in API, receipts or logs.
         with locked():
             NativeJob.objects.filter(pk=identifier, state="queued").update(
                 next_dispatch=timezone.now() + timedelta(seconds=30)

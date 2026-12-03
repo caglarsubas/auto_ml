@@ -22,7 +22,7 @@ export interface HistoryEvent {
   event_sha256: string;
   mission_version_id: string;
   project_id: string;
-  kind: 'mission' | 'grant' | 'refusal' | 'job' | 'correction';
+  kind: 'mission' | 'grant' | 'refusal' | 'job' | 'correction' | 'control';
   operation: string;
   outcome: string;
   recorded_at: string;
@@ -71,6 +71,11 @@ const operations: Record<string, string> = {
   failed: 'Job failed',
   blocked: 'Job blocked',
   succeeded: 'Job succeeded',
+  pause: 'Mission paused',
+  resume: 'Mission resumed',
+  cancel: 'Mission cancelled',
+  fitting: 'Training fit started',
+  result_prepared: 'Training result prepared',
   append_correction: 'Correction recorded',
 };
 const dispositions: Record<string, string> = {
@@ -95,9 +100,20 @@ const evidenceNames: Record<string, string> = {
   model_sha256: 'Model',
   intervention_sha256: 'Intervention',
   previous_receipt_sha256: 'Previous receipt',
+  expected_snapshot_sha256: 'Execution snapshot at decision',
+  previous_control_sha256: 'Previous mission control',
+  mission_control_sha256: 'Mission cancellation',
+  worker_scope_sha256: 'Assigned worker scope',
+  prepared_result_sha256: 'Prepared training result',
 };
 const detailNames: Record<string, string> = {
   job_id: 'Job ID',
+  parent_job_id: 'Parent job',
+  worker_id: 'Assigned worker',
+  previous_state: 'Previous mission state',
+  changed_jobs: 'Jobs changed by this decision',
+  started_unpublished: 'Jobs started without a published result',
+  published: 'Jobs with published results',
   grant_id: 'Grant ID',
   grant_type: 'Grant type',
   mode: 'Oversight mode',

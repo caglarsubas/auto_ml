@@ -557,7 +557,76 @@ for (const type of ['exact', 'bounded', 'standing'] as const) {
         return job.id;
       }
       const firstJob = await queueAndVerify();
-      if (type === 'bounded') expect(await queueAndVerify()).not.toBe(firstJob);
+      if (type === 'bounded') {
+        const execution = page.getByRole('region', { name: 'Mission execution', exact: true });
+        await page.getByRole('button', { name: 'Inspect mission execution' }).press('Enter');
+        const budget = execution.getByRole('table', { name: 'Shared mission budget' });
+        const actionsUsed = budget
+          .getByRole('row', { name: /Training actions/ })
+          .getByRole('cell')
+          .first();
+        await expect(actionsUsed).toHaveText('1');
+        const completedJob = execution.getByRole('listitem').filter({ hasText: firstJob });
+        await expect(completedJob).toContainText('published');
+        const control = async (op: 'pause' | 'resume' | 'cancel') => {
+          const label = op[0].toUpperCase() + op.slice(1) + ' mission';
+          await execution.getByRole('button', { name: label, exact: true }).press('Enter');
+          await expect(execution.getByRole('heading', { name: label, exact: true })).toBeFocused();
+          const received = page.waitForResponse(
+            (r) => r.request().method() === 'POST' && r.url().endsWith('/execution/'),
+          );
+          await execution.getByRole('button', { name: 'Confirm ' + op }).press('Enter');
+          const response = await received;
+          expect(response.status()).toBe(201);
+          const json = await response.json();
+          expect(json.receipt.operation).toBe(op);
+          await expect(execution).toContainText('Mission state ' + json.state);
+          return json.receipt;
+        };
+        await control('pause');
+        await expect(
+          maker.getByText('The mission is paused. Resume it before launching training.'),
+        ).toBeVisible();
+        await expect(
+          maker.getByRole('button', { name: 'Queue training under this grant' }),
+        ).toHaveCount(0);
+        await reviewer.getByRole('button', { name: 'Inspect mission execution' }).press('Enter');
+        const oversightPanel = reviewer.getByRole('region', {
+          name: 'Mission execution',
+          exact: true,
+        });
+        await expect(oversightPanel).toContainText('Mission state paused');
+        await expect(
+          oversightPanel.getByRole('button', { name: /(?:Resume|Cancel) mission/ }),
+        ).toHaveCount(0);
+        await control('resume');
+        await refreshMaker();
+        await maker.getByText('Delegate from a parent job', { exact: true }).click();
+        await expect(maker.locator('#mission-parent-jobs option')).toHaveAttribute(
+          'value',
+          firstJob,
+        );
+        await maker.getByLabel('Parent training job').fill(firstJob);
+        const child = await queueAndVerify();
+        expect(child).not.toBe(firstJob);
+        await execution.getByRole('button', { name: 'Refresh execution status' }).press('Enter');
+        await expect(actionsUsed).toHaveText('2');
+        const childEvidence = execution.getByRole('listitem').filter({ hasText: child });
+        await expect(childEvidence).toContainText(firstJob);
+        await expect(childEvidence).toContainText('published');
+        const final = await control('cancel');
+        await reviewer.reload();
+        await inspect(reviewer, mission.version_id);
+        await reviewer.getByRole('button', { name: 'Inspect mission execution' }).press('Enter');
+        await expect(oversightPanel).toContainText('Mission state cancelled');
+        await oversightPanel
+          .getByText('Last intervention · Cancel mission', { exact: true })
+          .click();
+        await expect(oversightPanel).toContainText(final.receipt_sha256);
+        await expect(
+          oversightPanel.getByRole('row', { name: /^Published/ }).getByRole('cell'),
+        ).toHaveText(['2', '2']);
+      }
       if (type === 'standing') {
         await expect(
           maker.getByRole('button', { name: 'Queue training under this grant' }),

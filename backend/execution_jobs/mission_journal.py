@@ -80,6 +80,16 @@ def _history(job, events, pin):
                 or row.get("previous_state") != (last["state"] if last else None)
                 or event.detail.get("decision_sha256") != digest(row)):
             raise JournalUnavailable("The decision evidence differs from its recorded transition.")
+        if last and ("worker_scope_sha256" in last or "worker_scope_sha256" in row):
+            keys = ("worker_scope_sha256", "worker_id", "parent_job_id")
+            if (any(row.get(k) != last.get(k) for k in keys)
+                    or ("worker_expires_at" in last and row.get("worker_expires_at") != last["worker_expires_at"])
+                    or (event.event_type == "started" and not row.get("worker_expires_at"))
+                    or (event.event_type == "fitting" and last["event_type"] != "started")
+                    or (event.event_type == "result_prepared" and last["event_type"] != "fitting")
+                    or (event.event_type == "succeeded" and (last["event_type"] != "result_prepared"
+                        or row["result_sha256"] != last.get("prepared_result_sha256")))):
+                raise JournalUnavailable("The worker checkpoint or scope differs from its recorded predecessor.")
         previous, last = event.detail["decision_sha256"], row
     return context, previous, last
 
@@ -93,12 +103,19 @@ def _requires_decision(spec):
 
 def check_readback(job, events):
     spec = job.specification if isinstance(job.specification, dict) else {}
-    if CONTEXT_KEY in spec or _requires_decision(spec) or (events and isinstance(events[0].detail, dict)
+    if CONTEXT_KEY in spec or _requires_decision(spec) or "worker" in spec or (events and isinstance(events[0].detail, dict)
                                                           and "decision_context" in events[0].detail):
+        from execution_jobs import mission_workers, service
+        try:
+            worker = mission_workers.verified_scope(job, events[0] if events else None)
+        except service.JobConflict as exc:
+            raise JournalUnavailable("The admitted worker scope is inconsistent.") from exc
         history = _history(job, events, spec.get(CONTEXT_KEY))
         if history is None:
             raise JournalUnavailable("The current governed job has no admission decision.")
         _, _, last = history
+        if worker and last.get("worker_expires_at") not in (None, job.expires_at.isoformat()):
+            raise JournalUnavailable("The worker deadline differs from the original claim.")
         if (last["state"] != job.state or last["attempt"] != job.attempts or last["reason_code"] != job.reason_code
                 or last["result_sha256"] != (job.result_sha256 or None)
                 or (job.state == "succeeded" and (not job.result or digest(job.result) != job.result_sha256))
@@ -143,6 +160,7 @@ def transition(job, kind, detail, actor, source, now, admission, live_grant):
         context, previous, last = history
         expected = {"started": {"queued"}, "requeued": {"running"}, "cancel_requested": {"running"},
                     "cancelled": {"queued", "running", "cancel_requested"}, "succeeded": {"running"},
+                    "fitting": {"running"}, "result_prepared": {"running"},
                     "failed": {"queued", "running"}, "blocked": {"queued", "running", "cancel_requested"}}
         if last["state"] not in expected.get(kind, ()) or job.attempts != last["attempt"] + (kind == "started"):
             raise JournalUnavailable("The proposed transition differs from its recorded predecessor.")
@@ -157,6 +175,26 @@ def transition(job, kind, detail, actor, source, now, admission, live_grant):
         "elapsed_since_submission_ms": max(0, int((now - job.created_at).total_seconds() * 1000)),
         "result_sha256": None, "model_sha256": None, "findings": [],
     }
+    if admission is not None and "worker" in spec:
+        worker = spec["worker"]
+        decision.update(worker_scope_sha256=digest(worker), worker_id=worker["worker_id"], parent_job_id=worker["parent_job_id"])
+    elif last and "worker_scope_sha256" in last:
+        decision.update({key: last[key] for key in ("worker_scope_sha256", "worker_id", "parent_job_id")})
+        if kind == "started":
+            if last.get("worker_expires_at", job.expires_at.isoformat()) != job.expires_at.isoformat():
+                raise JournalUnavailable("A recovered worker cannot extend its reserved deadline.")
+            decision["worker_expires_at"] = job.expires_at.isoformat()
+        elif "worker_expires_at" in last:
+            decision["worker_expires_at"] = last["worker_expires_at"]
+        preceding = {"fitting": "started", "result_prepared": "fitting", "succeeded": "result_prepared"}
+        if kind in preceding and last["event_type"] != preceding[kind]:
+            raise JournalUnavailable("The worker checkpoint differs from its recorded predecessor.")
+        if kind == "result_prepared":
+            decision["prepared_result_sha256"] = detail["prepared_result_sha256"]
+        if kind == "succeeded" and last["prepared_result_sha256"] != job.result_sha256:
+            raise JournalUnavailable("The published result differs from the prepared result.")
+    if "mission_control_id" in detail:
+        decision["mission_control_id"] = detail["mission_control_id"]
     effective = live_grant["decision_context"] if live_grant else admission
     if effective:
         if effective["approval_sha256"] != context["approval_sha256"]:

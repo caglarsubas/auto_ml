@@ -81,6 +81,14 @@
       </details>
       @if (selected !== 'project' && selected !== 'installation') {
         @if (current.version_id; as missionId) {
+          @if (current.receipt_sha256; as receipt) {
+            <app-mission-execution
+              [projectId]="projectId"
+              [missionId]="missionId"
+              [missionReceipt]="receipt"
+              (intervened)="refreshGrantStatus()"
+            />
+          }
           <app-mission-history
             [projectId]="projectId"
             [missionId]="missionId"

@@ -110,6 +110,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
   alternativesText = '';
   decisionReason = '';
   expandedJob = '';
+  parentJob = '';
   confirmed = false;
   busy = false;
   error = '';
@@ -133,7 +134,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     this.sourceId = '';
     this.focusSource = false;
     this.rationale = this.expectedEffect = this.alternativesText = '';
-    this.decisionReason = this.expandedJob = '';
+    this.decisionReason = this.expandedJob = this.parentJob = '';
     this.confirmed = this.busy = false;
     this.type = this.rule.mode === 'hotl' ? 'standing' : 'exact';
     this.uses = 1;
@@ -245,7 +246,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     }
     this.sourceId = this.selectedId = id;
     this.focusSource = true;
-    this.decisionReason = this.expandedJob = '';
+    this.decisionReason = this.expandedJob = this.parentJob = '';
     this.confirmed = false;
     this.grant = this.directory?.grants.find((item) => item.grant_id === id);
     if (!this.grant && this.cursor) this.changePage('');
@@ -266,7 +267,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
   select(id: string): void {
     this.sourceId = '';
     this.focusSource = false;
-    this.decisionReason = this.expandedJob = '';
+    this.decisionReason = this.expandedJob = this.parentJob = '';
     this.selectedId = id;
     this.grant = this.directory?.grants.find((item) => item.grant_id === id);
     this.confirmed = false;
@@ -276,7 +277,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     if (this.busy || this.pending) return;
     this.request?.unsubscribe();
     this.reading = false;
-    this.decisionReason = this.expandedJob = '';
+    this.decisionReason = this.expandedJob = this.parentJob = '';
     this.cursor = cursor;
     this.selectedId = this.sourceId || undefined;
     this.focusSource = !!this.sourceId;
@@ -364,6 +365,16 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
     });
   }
 
+  get eligibleParentJobs(): Grant['jobs'] {
+    return (
+      this.grant?.jobs.filter((job) => job.state === 'running' || job.state === 'succeeded') ?? []
+    );
+  }
+
+  get validParent(): boolean {
+    return !this.parentJob || /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(this.parentJob);
+  }
+
   execute(): void {
     const g = this.grant,
       options = this.options,
@@ -377,6 +388,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
       !d.dataset_id ||
       !d.dataset_sha256 ||
       !d.training_sha256 ||
+      !this.validParent ||
       (g.grant_type === 'exact' && !g.exact_job_id)
     )
       return;
@@ -393,7 +405,11 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
         request_id: g.grant_type === 'exact' ? g.exact_job_id : crypto.randomUUID(),
         input_sha256: d.dataset_sha256,
         training_sha256: d.training_sha256,
-        mission_authority: { grant_id: g.grant_id, grant_sha256: g.grant_sha256 },
+        mission_authority: {
+          grant_id: g.grant_id,
+          grant_sha256: g.grant_sha256,
+          ...(this.parentJob ? { parent_job_id: this.parentJob } : {}),
+        },
       },
     );
   }
@@ -425,6 +441,7 @@ export class MissionGrantsComponent implements OnChanges, OnDestroy {
             this.cursor = this.rationale = this.expectedEffect = this.alternativesText = '';
             this.expandedJob = '';
           }
+          if (action.operation === 'execute') this.parentJob = '';
           if (receipt.grant_id) this.selectedId = receipt.grant_id;
           const messages = {
             propose: 'Proposal recorded. Independent approval is required.',

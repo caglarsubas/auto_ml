@@ -346,7 +346,32 @@
       }
       @if (g.can_execute) {
         @if (options) {
-          <button type="button" [disabled]="busy || !!pending" (click)="execute()">
+          <details>
+            <summary>Delegate from a parent job</summary>
+            <label for="mission-parent-job">Parent training job</label>
+            <input
+              id="mission-parent-job"
+              list="mission-parent-jobs"
+              maxlength="36"
+              aria-describedby="mission-parent-help"
+              [attr.aria-invalid]="!validParent"
+              [(ngModel)]="parentJob"
+              [disabled]="busy || !!pending"
+            />
+            <datalist id="mission-parent-jobs">
+              @for (job of eligibleParentJobs; track job.id) {
+                <option [value]="job.id">{{ job.state }}</option>
+              }
+            </datalist>
+            <p id="mission-parent-help">
+              Choose a suggested job or enter the UUID of a running or published job from this
+              mission. Leave empty for a direct mission action.
+            </p>
+            @if (!validParent) {
+              <p role="status">Enter the full lowercase job UUID, including hyphens.</p>
+            }
+          </details>
+          <button type="button" [disabled]="busy || !!pending || !validParent" (click)="execute()">
             Queue training under this grant
           </button>
         } @else {
