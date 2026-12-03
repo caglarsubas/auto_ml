@@ -491,3 +491,27 @@ def test_incomplete_stored_authority_rolls_back_the_independent_approval(world, 
     directory = w.clients["reviewer"].get(grant_url(w, m)).json()
     assert directory["grants"][0]["status"] == "pending"
     assert change(w, m, "reviewer", request)["status"] == "approved"
+
+
+def test_grant_readback_keeps_approval_and_respects_mission_interventions(world):  # noqa: F811
+    w = world
+    mission = new_mission(w)
+    pending = change(w, mission, "developer", proposal(mission))
+    approved = change(w, mission, "reviewer", decision(pending, "approve"))
+    actor = w.clients["developer"]
+    grants_url = grant_url(w, mission)
+    execution_url = route(w) + mission["version_id"] + "/execution/"
+    for operation, available, reason in (("pause", False, "is paused"), ("resume", True, ""), ("cancel", False, "was cancelled")):
+        snapshot = actor.get(execution_url)
+        assert snapshot.status_code == 200, snapshot.content
+        result = post(actor, execution_url, {
+            "request_id": str(uuid.uuid4()), "operation": operation,
+            "expected_snapshot_sha256": snapshot.json()["snapshot_sha256"],
+        })
+        assert result.status_code == 201, result.content
+        grants_response = actor.get(grants_url)
+        assert grants_response.status_code == 200, grants_response.content
+        active, = grants_response.json()["grants"]
+        assert active["grant_sha256"] == approved["grant_sha256"] and active["status"] == "approved"
+        assert active["remaining_uses"] == 1 and active["can_execute"] is available
+        assert reason in active["reason"] if reason else not active["reason"]

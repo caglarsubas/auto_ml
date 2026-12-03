@@ -8,6 +8,7 @@ from django.utils import timezone
 from access_control import mission_records as records
 from access_control.models import MissionContractVersion, ProjectDataset, ProjectPolicy
 from deployment.scoring_receipts import require_digest
+from execution_jobs.mission_workers import mission_jobs, worker_progress  # noqa: F401
 from execution_jobs.models import JobEvent, NativeJob
 
 RESERVATION = "mission_reserved"
@@ -189,7 +190,15 @@ def grant_usage(project_id, grant_id, mission_version_id):
             "mission_active": active, "mission_reserved_seconds": reserved_seconds}
 
 
+def control_state(project_id, binding):
+    from access_control.mission_operations import control_state as current
+    return current(project_id, binding["mission_version_id"], binding["mission_receipt_sha256"])
+
+
 def reserve(grant, project_id):
+    state = control_state(project_id, grant)
+    if state != "active":
+        raise _conflict("mission_paused" if state == "paused" else "mission_cancelled")
     usage = grant_usage(project_id, grant["grant_id"], grant["mission_version_id"])
     if not usage["verified"]:
         raise _conflict("mission_reservation_changed")
@@ -218,6 +227,19 @@ def recheck(job, *, lock=False):
     if (not isinstance(binding, dict) or set(binding) != set(BINDING_FIELDS)
             or list(events.values_list("detail", flat=True)[:2]) != [binding]):
         raise _conflict("mission_reservation_changed")
+    from execution_jobs.mission_workers import verified_scope
+
+    first = JobEvent.objects.filter(job_id=job.pk, revision=1).only("detail").first()
+    worker = verified_scope(job, first)
+    if worker:
+        # A recovered lease must still observe the wall-clock deadline signed on first claim.
+        start = JobEvent.objects.filter(job_id=job.pk, event_type="started").values_list("detail", flat=True).first()
+        decision = start.get("decision") if isinstance(start, dict) else None
+        if job.attempts or start is not None:
+            if (not isinstance(decision, dict) or start.get("decision_sha256") != digest(decision)
+                    or decision.get("worker_id") != worker["worker_id"] or decision.get("attempt") != 1
+                    or decision.get("worker_expires_at") != job.expires_at.isoformat()):
+                raise _conflict("mission_worker_scope_changed")
     execution_scope_bindings(job)
     grant = read_grant({"grant_id": binding["grant_id"], "grant_sha256": binding["grant_sha256"]},
                        job.authority["actor_id"], job.project_id, job.dataset_id, job.pk, lock=lock)
@@ -263,19 +285,28 @@ def recheck_recovery(job):
         return recheck(job, lock=True)
 
 
+def cancel_mission_jobs(project_id, mission_version_id, actor, control_id):
+    """Caller holds the queue lock. The control receipt and all affected jobs commit together."""
+    identifiers = _reservations(project_id, detail__mission_version_id=str(mission_version_id)).values("job_id")
+    _cancel(identifiers, actor, "mission_cancelled", {"mission_control_id": str(control_id)})
+
+
 def intervene(project_id, grant_id, actor, receipt=None):
+    identifiers = _reservations(project_id, detail__grant_id=str(grant_id)).values("job_id")
+    detail = {"intervention_id": receipt["version_id"], "intervention_sha256": receipt["receipt_sha256"]} if receipt else {}
+    _cancel(identifiers, actor, "mission_grant_revoked", detail)
+
+
+def _cancel(identifiers, actor, reason, reference):
     """Caller holds queue and policy locks. Noninterruptible fits cannot publish afterward."""
     from execution_jobs import service
 
-    identifiers = _reservations(project_id, detail__grant_id=str(grant_id)).values("job_id")
     for job in NativeJob.objects.select_for_update().filter(pk__in=identifiers, state__in=("queued", "running")):
         job.state = "cancelled" if job.state == "queued" else "cancel_requested"
-        job.reason_code = "mission_grant_revoked"
+        job.reason_code = reason
         if job.state == "cancelled":
             job.finished_at = timezone.now()
-        detail = {"reason_code": job.reason_code}
-        if receipt is not None:
-            detail.update(intervention_id=receipt["version_id"], intervention_sha256=receipt["receipt_sha256"])
+        detail = {"reason_code": reason, **reference}
         job.mission_enrolled = True
         service.record(job, job.state, actor=actor, source="project_member", detail=detail,
                        update_fields=["state", "reason_code", "finished_at", "revision"])

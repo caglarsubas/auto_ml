@@ -209,7 +209,7 @@ def refused_execution_grant(grant_id, grant_sha256, actor_id, project_id, datase
     return {**{key: prior[key] for key in fields}, "decision_context": context}
 
 
-def _state(receipt, scope, issue, mission, *, publishing=False):
+def _state(receipt, scope, issue, mission, execution_state, *, publishing=False):
     from execution_jobs.mission_execution import grant_usage
 
     status, reason = _eligibility(receipt, issue, timezone.now())
@@ -235,6 +235,9 @@ def _state(receipt, scope, issue, mission, *, publishing=False):
         remaining = 0
         if status == "approved":
             reason = "The mission's job reservations do not match its approval history. Ask an operator to reconcile the records."
+    elif status == "approved" and execution_state in {"paused", "cancelled"}:
+        reason = ("The mission is paused. Resume it before launching training." if execution_state == "paused"
+                  else "The mission was cancelled. No further training can launch under this grant.")
     elif status == "approved" and remaining <= 0:
         reason = "The grant or mission budget is exhausted."
     elif status == "approved" and usage["mission_active"] >= receipt["max_parallel_jobs"]:
@@ -258,6 +261,9 @@ def _state(receipt, scope, issue, mission, *, publishing=False):
 
 
 def directory(actor, project_id, mission_id, *, before=None):
+    from access_control.mission_operations import control_state
+    from execution_jobs import service
+
     scope = projects.membership(actor.pk, project_id)
     mission = _mission(project_id, mission_id)
     issue = _mission_issue(project_id, mission, _rule(mission))
@@ -280,7 +286,9 @@ def directory(actor, project_id, mission_id, *, before=None):
     latest = {r["grant_id"]: r for r in (records._read(row) for row in heads)}
     if latest.keys() != set(ordered) or any(r["mission_version_id"] != str(mission_id) for r in latest.values()):
         raise Conflict("Grant evidence failed its mission binding check.")
-    states = [_state(latest[grant_id], scope, issue, mission) for grant_id in ordered]
+    with service.locked():
+        execution_state = control_state(project_id, mission_id, mission["receipt_sha256"])
+    states = [_state(latest[grant_id], scope, issue, mission, execution_state) for grant_id in ordered]
     projects.recheck(scope)
     return {"mission_version_id": str(mission_id), "grants": states, "reason": issue,
             "next_cursor": ordered[-1] if len(ids) > 20 else None,
@@ -419,6 +427,7 @@ def _transition(data, actor, scope, prior, mission, rule, issue, now):
 
 
 def command(actor, project_id, mission_id, data):
+    from access_control.mission_operations import control_state
     from execution_jobs import service
     from execution_jobs.mission_execution import intervene
 
@@ -444,12 +453,13 @@ def command(actor, project_id, mission_id, data):
         records._lock_actor_scope(actor, project_id, role, scope)
         rule = _rule(mission)
         issue = _mission_issue(project_id, mission, rule)
+        execution_state = control_state(project_id, mission_id, mission["receipt_sha256"])
         existing = MissionContractVersion.objects.select_related("event").filter(pk=request_id).first()
         if existing:
             if existing.stream != "grant:" + grant_id or existing.event.request_sha256 != request_sha:
                 raise Conflict("Request UUID already identifies a different publication.")
             records._read(existing)
-            return _state(_head(project_id, grant_id), scope, issue, mission), True
+            return _state(_head(project_id, grant_id), scope, issue, mission, execution_state), True
         if records.ProjectAuthorityEvent.objects.filter(pk=request_id).exists():
             raise Conflict("Request UUID already identifies another operation.")
         now = timezone.now()
@@ -465,7 +475,7 @@ def command(actor, project_id, mission_id, data):
             raise Conflict("The persisted grant decision differs from the requested transition.")
         if data["operation"] == "revoke":
             intervene(project_id, grant_id, actor, saved)
-        state = _state(saved, scope, issue, mission, publishing=True)
+        state = _state(saved, scope, issue, mission, execution_state, publishing=True)
         # Lock acquisition, evidence writes and the readback may span the old
         # window. Recheck its original cutoff as the last step before commit.
         cutoff = {"approve": "respond_by", "reject": "respond_by", "check_in": "supervision_until"}.get(data["operation"])

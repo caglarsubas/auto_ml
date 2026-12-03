@@ -48,6 +48,8 @@ def _expected(value):
 def _receipt_stream(receipt, project_id):
     if receipt["kind"] == "mission_grant":
         return "grant:" + str(receipt["grant_id"])
+    if receipt["kind"] == "mission_control":
+        return "control:" + str(receipt["mission_version_id"])
     return _stream(receipt["kind"], project_id)
 
 
@@ -206,6 +208,9 @@ def _append(identifier, request_sha, envelope, prior, *, project_id=None, actor=
                       "sequence": receipt["sequence"]}
     if kind == "mission_grant" and receipt.get("decision_record_version") == 1:
         event.resource["decision"] = _grant_decision_event(receipt, sha)
+    if kind == "mission_control":
+        event.resource.update(mission_version_id=receipt["mission_version_id"], operation=receipt["operation"],
+                              previous_control_sha256=receipt["previous_control_sha256"], state=receipt["state"])
     if "dataset_id" in receipt:
         # Existing retention controls preserve source inputs once there is linked evidence.
         event.resource["file_id"] = receipt["dataset_id"]

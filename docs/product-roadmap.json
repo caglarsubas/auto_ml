@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated": "2026-12-02",
+  "updated": "2026-12-03",
   "baseline_commit": "dac05741",
   "vision": "Build a developer-first, declarative tabular-ML platform that executes bounded modeling missions through specialized workers and independent confirmers. Accepted business and oversight declarations govern execution; every consequential decision and model carries attributable, reproducible evidence. Credit risk is first; classification and regression remain reusable.",
   "direction": [
@@ -1205,8 +1205,11 @@
         "Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR08",
         "Agentic requirements approved in Plan agentic roadmap shift (01a11b66-2049-7542-8d8b-daefb9f7ab2b) / AR09"
       ],
-      "status": "planned",
-      "evidence": []
+      "status": "in_progress",
+      "evidence": [
+        "[Operating a governed training mission](MISSION_EXECUTION.md)"
+      ],
+      "progress": "P195 records scoped workers, checkpoints, parent jobs and a shared budget for governed native development training. Project members can inspect execution and authorized operators can pause, resume or cancel it. D19-T02 covers failure recovery and reconciliation of ambiguous effects."
     },
     {
       "id": "D20",
@@ -2341,6 +2344,10 @@
     {
       "date": "2026-12-02",
       "change": "P194 completes D26-T02 for governed native development training. Of 66 tasks, done increases from 33 to 34 (50.0% to 51.5%), open decreases from 27 to 26 (40.9% to 39.4%), and six remain blocked (9.1%). D25-T01 becomes ready alongside D19-T01 and D17-T01."
+    },
+    {
+      "date": "2026-12-03",
+      "change": "P195 completes D19-T01 for governed native development training. Of 66 tasks, done increases from 34 to 35 (51.5% to 53.0%), open decreases from 26 to 25 (39.4% to 37.9%), and six remain blocked (9.1%). D19-T02 becomes ready alongside D25-T01 and D17-T01."
     }
   ],
   "implementation_packets": [
@@ -5772,6 +5779,21 @@
         "[Mission decision history and corrections](MISSION_DECISION_HISTORY.md)"
       ],
       "remaining": "D19-T01 extends durable mission execution. D25-T01 covers governed data-source declarations. Future mission actions need their own evidence integration."
+    },
+    {
+      "id": "P195",
+      "kind": "product_implementation",
+      "title": "Control governed training missions and share budgets across jobs",
+      "items": [
+        "D19"
+      ],
+      "owner": "Platform/Backend/Security",
+      "status": "tested",
+      "description": "Track root and child jobs, scoped modeling workers, reservations and checkpoints in the shared execution service. Replay attributable pause, resume and cancellation decisions with their actual effects.",
+      "evidence": [
+        "[Operating a governed training mission](MISSION_EXECUTION.md)"
+      ],
+      "remaining": "D19-T02 qualifies orchestration failures and reconciliation of ambiguous effects."
     }
   ],
   "release_qualification": {
@@ -5989,8 +6011,8 @@
   ],
   "progress_baseline": {
     "schema": "roadmap_progress_baseline_v1",
-    "packet": "P193",
-    "source_commit": "d611e3088c3f92b35504de11d89ab886dfbfa1d6",
+    "packet": "P194",
+    "source_commit": "23ebf0355becd596dc40e3328167191e6cfca5c5",
     "outcomes": {
       "total": 26,
       "counts": {
@@ -6000,9 +6022,9 @@
       }
     },
     "packets": {
-      "total": 193,
+      "total": 194,
       "counts": {
-        "done": 192,
+        "done": 193,
         "open": 0,
         "blocked": 1
       }
@@ -7454,7 +7476,7 @@
         ],
         "priority": "P1",
         "owner": "Platform/Backend/Security",
-        "phase": "queued",
+        "phase": "done",
         "dependencies": [
           "D18-T02",
           "D26-T01",
@@ -7466,8 +7488,12 @@
           "Pause and cancellation expose their active/partial effects."
         ],
         "blockers": [],
-        "evidence": [],
-        "packet_refs": [],
+        "evidence": [
+          "[Operating a governed training mission](MISSION_EXECUTION.md)"
+        ],
+        "packet_refs": [
+          "P195"
+        ],
         "order": 51,
         "basis": "Remaining acceptance scope from D19; existing tested foundation is reused, not rebuilt."
       },
@@ -7893,16 +7919,16 @@
     ],
     "baseline": {
       "schema": "roadmap_backlog_baseline_v1",
-      "label": "Before P194 mission decision history",
-      "recorded_on": "2026-12-02",
-      "inventory_source_commit": "d611e3088c3f92b35504de11d89ab886dfbfa1d6",
+      "label": "Before P195 mission execution controls",
+      "recorded_on": "2026-12-03",
+      "inventory_source_commit": "23ebf0355becd596dc40e3328167191e6cfca5c5",
       "total": 66,
       "counts": {
         "ready": 3,
         "in_progress": 0,
-        "waiting": 24,
+        "waiting": 23,
         "blocked": 6,
-        "done": 33
+        "done": 34
       }
     },
     "baseline_history": [
@@ -8352,6 +8378,20 @@
           "waiting": 26,
           "blocked": 6,
           "done": 32
+        }
+      },
+      {
+        "schema": "roadmap_backlog_baseline_v1",
+        "label": "Before P194 mission decision history",
+        "recorded_on": "2026-12-02",
+        "inventory_source_commit": "d611e3088c3f92b35504de11d89ab886dfbfa1d6",
+        "total": 66,
+        "counts": {
+          "ready": 3,
+          "in_progress": 0,
+          "waiting": 24,
+          "blocked": 6,
+          "done": 33
         }
       }
     ]

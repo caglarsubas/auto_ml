@@ -1,0 +1,154 @@
+<button type="button" (click)="toggle()" [attr.aria-expanded]="open">
+  {{ open ? 'Close mission execution' : 'Inspect mission execution' }}
+</button>
+@if (open) {
+  <section class="policy" aria-label="Mission execution" [attr.aria-busy]="busy">
+    <h4 #summary tabindex="-1">Mission execution</h4>
+    @if (error) {
+      <p role="alert">{{ error }}</p>
+    }
+    @if (notice) {
+      <p role="status">{{ notice }}</p>
+    }
+    @if (busy) {
+      <p role="status">Checking execution records…</p>
+    }
+    <button type="button" (click)="refresh()" [disabled]="busy || !!draft">
+      Refresh execution status
+    </button>
+    @if (snapshot; as run) {
+      <p>
+        Mission state <strong>{{ run.state }}</strong> · Control revision {{ run.revision }}
+      </p>
+      <table>
+        <caption>
+          Shared mission budget
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Resource</th>
+            <th scope="col">Used or reserved</th>
+            <th scope="col">Limit</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Training actions</th>
+            <td>{{ run.budget.actions_used }}</td>
+            <td>{{ run.budget.max_actions }}</td>
+          </tr>
+          <tr>
+            <th scope="row">Active jobs</th>
+            <td>{{ run.budget.active_jobs }}</td>
+            <td>{{ run.budget.max_parallel_jobs }}</td>
+          </tr>
+          <tr>
+            <th scope="row">Reserved runtime (seconds)</th>
+            <td>{{ run.budget.reserved_seconds }}</td>
+            <td>{{ run.budget.max_runtime_seconds }}</td>
+          </tr>
+        </tbody>
+      </table>
+      @if (run.jobs.length) {
+        <h5>Workers and checkpoints</h5>
+        <ol aria-label="Mission training jobs">
+          @for (job of run.jobs; track job.job_id) {
+            <li>
+              <code>{{ job.job_id }}</code> · {{ job.state }}
+              <dl>
+                <dt>Parent</dt>
+                <dd>{{ job.parent_job_id || (job.worker_id ? 'Mission' : 'Unrecorded') }}</dd>
+                <dt>Worker</dt>
+                <dd>{{ job.worker_id || 'Unrecorded' }} · {{ job.role }}</dd>
+                <dt>Last checkpoint</dt>
+                <dd>{{ job.checkpoint.replaceAll('_', ' ') }}</dd>
+                <dt>Attempts</dt>
+                <dd>{{ job.attempts }}</dd>
+                <dt>Reserved runtime</dt>
+                <dd>{{ job.reserved_seconds }} seconds</dd>
+              </dl>
+            </li>
+          }
+        </ol>
+        <details>
+          <summary>All job outcomes</summary>
+          <dl>
+            @for (effect of effects; track effect[0]) {
+              <dt>{{ effect[1] }}</dt>
+              <dd>{{ run.effects[effect[0]] }}</dd>
+            }
+          </dl>
+        </details>
+      } @else {
+        <p>No training jobs have been admitted.</p>
+      }
+      @if (run.last_control; as last) {
+        <details>
+          <summary>Last intervention · {{ operations[last.operation].label }}</summary>
+          <p>
+            {{ last.previous_state }} → {{ last.state }} · Revision {{ last.sequence }} ·
+            {{ last.recorded_at | date: 'medium' }}
+          </p>
+          <table>
+            <caption>
+              Effects at intervention
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Job outcome</th>
+                <th scope="col">Before</th>
+                <th scope="col">After</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (effect of effects; track effect[0]) {
+                <tr>
+                  <th scope="row">{{ effect[1] }}</th>
+                  <td>{{ last.effects_before[effect[0]] }}</td>
+                  <td>{{ last.effects_after[effect[0]] }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+          <p>
+            Intervention receipt <code>{{ last.receipt_sha256 }}</code>
+          </p>
+        </details>
+      }
+      @if (draft; as request) {
+        <fieldset>
+          <legend>Review intervention</legend>
+          <h5 #reviewHeading tabindex="-1">{{ operations[request.operation].label }}</h5>
+          <p>{{ operations[request.operation].effect }}</p>
+          <p>
+            Current work includes {{ run.effects.queued }} queued, {{ run.effects.running }} running
+            and {{ run.effects.published }} published.
+          </p>
+          <details>
+            <summary>Reviewed mission and request</summary>
+            <dl>
+              <dt>Mission version</dt>
+              <dd>{{ missionId }}</dd>
+              <dt>Execution snapshot</dt>
+              <dd>{{ request.expected_snapshot_sha256 }}</dd>
+              <dt>Request ID</dt>
+              <dd>{{ request.request_id }}</dd>
+            </dl>
+          </details>
+          <button type="button" [disabled]="busy" (click)="confirm()">
+            {{ uncertain ? 'Retry the same request' : 'Confirm ' + request.operation }}
+          </button>
+          @if (!uncertain) {
+            <button type="button" [disabled]="busy" (click)="discard()">Go back</button>
+          }
+        </fieldset>
+      } @else {
+        @for (operation of run.allowed_operations; track operation) {
+          <button type="button" [disabled]="busy" (click)="review(operation)">
+            {{ operations[operation].label }}
+          </button>
+        }
+      }
+    }
+  </section>
+}

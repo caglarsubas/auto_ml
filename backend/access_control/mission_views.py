@@ -56,3 +56,22 @@ class MissionGrantListView(_ContractView):
     def post(self, request, project_id, version_id):
         state, replayed = mission_grants.command(request.user, project_id, version_id, request.data)
         return Response({**state, "replayed": replayed}, status=200 if replayed else 201)
+
+
+class MissionExecutionView(_ContractView):
+    def _parameters(self, request):
+        if set(request.query_params) - {"project_id"} or len(request.query_params.getlist("project_id")) > 1:
+            raise ValueError("Use the displayed mission execution URL.")
+
+    def get(self, request, project_id, version_id):
+        from access_control.mission_operations import execution
+
+        self._parameters(request)
+        return Response(execution(request.user, project_id, version_id))
+
+    def post(self, request, project_id, version_id):
+        from access_control.mission_operations import execution
+
+        self._parameters(request)
+        response = execution(request.user, project_id, version_id, request.data)
+        return Response(response, status=200 if response["replayed"] else 201)

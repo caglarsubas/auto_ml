@@ -126,7 +126,16 @@ def submit(actor, file_id, data):
     require_digest(data["input_sha256"])
     plan_sha = require_digest(data["training_sha256"])
     request_sha = digest({"actor_id": actor.pk, "file_id": file_id, "request": data})
-    reference = mission_execution.grant_ref(data["mission_authority"]) if governed else None
+    parent_id = None
+    reference = None
+    if governed:
+        authority = data["mission_authority"]
+        if isinstance(authority, dict) and "parent_job_id" in authority:
+            parent_id = str(uuid.UUID(str(authority["parent_job_id"])))
+            if authority["parent_job_id"] != parent_id or parent_id == str(identifier):
+                raise ValueError("Supply the canonical job ID of an existing parent.")
+            authority = {k: v for k, v in authority.items() if k != "parent_job_id"}
+        reference = mission_execution.grant_ref(authority)
     with service.locked(write=True):
         previous = NativeJob.objects.filter(pk=identifier).first()
         if previous:
@@ -162,7 +171,7 @@ def submit(actor, file_id, data):
                 current = lock_authority(actor, file_id, None)
                 if current != admitted_scope or current["role"] != "developer":
                     raise projects.ProjectDenied("job_submit_role_required")
-                return _admit(actor, data, current, identifier, request_sha, grant, context)
+                return _admit(actor, data, current, identifier, request_sha, grant, context, parent_id)
         except ValueError as exc:
             if reference is None:
                 raise
@@ -188,7 +197,7 @@ def submit(actor, file_id, data):
     raise refusal
 
 
-def _admit(actor, data, current, identifier, request_sha, grant, context):
+def _admit(actor, data, current, identifier, request_sha, grant, context, parent_id):
     from execution_jobs import service
 
     file_id = current["file_id"]
@@ -202,9 +211,14 @@ def _admit(actor, data, current, identifier, request_sha, grant, context):
     if plan["source"]["sha256"] != input_sha or digest(plan) != plan_sha:
         raise service.JobConflict("job_training_input_or_plan_changed")
     binding = None
+    worker = None
     if grant:
         mission_execution.verify_plan(grant, plan, plan_sha)
         binding = mission_execution.reserve(grant, current["project_id"])
+        from execution_jobs import mission_workers
+
+        mission_workers.validate_parent(parent_id, current["project_id"], file_id, binding, plan_sha)
+        worker = mission_workers.make_scope(identifier, current["project_id"], file_id, binding, plan_sha, parent_id)
         mission_execution.check_clock(grant)
     job = NativeJob.objects.create(
         id=identifier,
@@ -216,7 +230,7 @@ def _admit(actor, data, current, identifier, request_sha, grant, context):
         specification={
             "schema_version": 1,
             "kind": KIND,
-            **({"mission_authority": binding, mission_journal.CONTEXT_KEY: digest(context)} if binding else {}),
+            **({"mission_authority": binding, "worker": worker, mission_journal.CONTEXT_KEY: digest(context)} if binding else {}),
             "training": plan,
             "training_sha256": plan_sha,
             "runtime": plan["profile"]["runtime"],

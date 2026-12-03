@@ -7,12 +7,13 @@ from django.db.models import F, Q
 from access_control import mission_grants, mission_records as records
 from access_control.models import MissionContractVersion
 from deployment.reviews import digest
-from execution_jobs import mission_execution, mission_journal
+from execution_jobs import mission_execution, mission_journal, mission_workers
 from execution_jobs.models import NativeJob
 
 GRANTS = {"propose": "pending", "approve": "approved", "reject": "rejected", "abandon": "abandoned",
           "revoke": "revoked", "check_in": "approved"}
 JOBS = {"submitted": "queued", "mission_reserved": "reserved", "started": "running", "requeued": "queued",
+        "fitting": "running", "result_prepared": "running",
         "cancel_requested": "cancel_requested", "cancelled": "cancelled", "failed": "failed",
         "blocked": "blocked", "succeeded": "succeeded"}
 ROLES = {"developer", "reviewer", "admin"}
@@ -29,7 +30,8 @@ REASONS = frozenset("""
     mission_evidence_invalid mission_governance_unavailable mission_grant_expired mission_grant_required
     mission_grant_revoked mission_grant_unavailable mission_parallel_limit_reached mission_plan_changed
     mission_policy_stale mission_reservation_changed mission_runtime_budget_exhausted mission_scope_mismatch
-    mission_supervision_unavailable
+    mission_supervision_unavailable mission_paused mission_cancelled mission_worker_scope_changed
+    mission_parent_unavailable mission_control_invalid
 """.split())
 SHA = re.compile(r"[0-9a-f]{64}")
 CONFLICT = "The stored decision history could not be verified."
@@ -74,6 +76,7 @@ class Projection:
         self._grants = {}
         self._contexts = {}
         self._jobs = {}
+        self._controls = None
 
     def row(self, event_id, timestamp, kind, operation, outcome, executor, actor_id, *,
             verifier_id=None, stage="modeling", refs=None, details=None, partial=False, source_sha256, job_id=None):
@@ -116,9 +119,29 @@ class Projection:
         self._contexts[key] = context
         return context
 
+    def control(self, identifier):
+        from access_control.mission_operations import control_history
+
+        if self._controls is None:
+            receipts = control_history(self.project_id, self.mid)
+            self._controls = {r["version_id"]: r for r in receipts}
+        require(identifier in self._controls)
+        return self._controls[identifier]
+
     def authority_row(self, event):
         identifier = f"authority:{event.pk}"
         require(str(event.project_id) == self.project_id)
+        if event.operation == "mission_control":
+            r = self.control(str(event.pk))
+            authority = r["publication_authority"]
+            effects = r["effects_after"]
+            return self.row(identifier, event.recorded_at, "control", r["operation"], r["state"],
+                            authority["source"], authority["actor_id"], stage="mission",
+                            refs=fingerprints(r, ("expected_snapshot_sha256", "previous_control_sha256")),
+                            details={"actor_role": authority["role"], "revision": r["sequence"],
+                                     "previous_state": r["previous_state"], "changed_jobs": len(r["job_changes"]),
+                                     "published": effects["published"], "started_unpublished": effects["started_unpublished"]},
+                            source_sha256=r["receipt_sha256"])
         if event.operation == "mission_history_correction":
             from access_control.mission_corrections import read_correction
 
@@ -201,12 +224,14 @@ class Projection:
     def job(self, job_id):
         if job_id in self._jobs:
             return self._jobs[job_id]
-        # Extract only the two decision fields and runtime marker from the specification.
+        # Extract only the decision and worker bindings from the specification.
         # This path never selects training plans, fitted models or row-level results.
         job = NativeJob.objects.only("id", "project_id", "dataset_id", "revision", "reason_code", "attempts",
                                      "state", "result_sha256").annotate(
             binding=F("specification__mission_authority"), pin=F("specification__decision_context_sha256"),
             modern=Q(specification__runtime__sources__has_key=mission_journal.JOURNAL_SOURCE),
+            worker=F("specification__worker"), plan_sha=F("specification__training_sha256"),
+            worker_marker=Q(specification__runtime__sources__has_key=mission_workers.SOURCE),
         ).get(pk=job_id, project_id=self.project_id, dataset_id=self.file_id)
         events = list(job.events.all()[:mission_journal.MAX_EVENTS + 1])
         require(2 <= len(events) == job.revision <= mission_journal.MAX_EVENTS)
@@ -227,12 +252,15 @@ class Projection:
         else:
             require(not job.modern)
             context = None
-        verified = b, approval, context, {e.pk: e for e in events}
+        worker = mission_workers.verified_scope_fields(job, events[0], job.worker, b, job.plan_sha, job.worker_marker)
+        if worker:
+            require(context and job.plan_sha == self.refs["plan_sha256"])
+        verified = b, approval, context, worker, {e.pk: e for e in events}
         self._jobs[job_id] = verified
         return verified
 
     def job_row(self, job_id, event_id):
-        binding, approval, context, events = self.job(job_id)
+        binding, approval, context, worker, events = self.job(job_id)
         e = events[event_id]
         op = e.event_type
         require(op in JOBS)
@@ -242,6 +270,13 @@ class Projection:
         actor = account(e.actor_snapshot.get("id"))
         details = {"job_id": str(job_id), "grant_id": binding["grant_id"], "revision": e.revision,
                    "runtime_reserved_seconds": binding["runtime_seconds"]}
+        if worker and row:
+            require(row.get("worker_id") == worker["worker_id"] and row.get("parent_job_id") == worker["parent_job_id"]
+                    and row.get("worker_scope_sha256") == digest(worker))
+            details.update(worker_id=worker["worker_id"], parent_job_id=worker["parent_job_id"])
+            refs["worker_scope_sha256"] = row["worker_scope_sha256"]
+            if op == "result_prepared":
+                refs["prepared_result_sha256"] = fingerprint(row["prepared_result_sha256"])
         if "supervision_event_sha256" in refs:
             verified = self.context(binding["grant_id"], refs["supervision_event_sha256"])
             require(verified["approval_sha256"] == binding["grant_sha256"]
@@ -250,6 +285,13 @@ class Projection:
             intervention = self.grant(binding["grant_id"], refs["intervention_sha256"])
             require(intervention["operation"] == "revoke" and row["intervention_id"] == intervention["version_id"]
                     and intervention["publication_authority"]["actor_id"] == actor)
+        if row.get("mission_control_id") or (row.get("source") == "project_member"
+                                            and row.get("transition_reason_code") == "mission_cancelled"):
+            control = self.control(row.get("mission_control_id"))
+            require(control["operation"] == "cancel" and actor == control["publication_authority"]["actor_id"]
+                    and any(c["job_id"] == str(job_id) and c["revision"] == e.revision and c["state"] == row["state"]
+                            for c in control["job_changes"]))
+            refs["mission_control_sha256"] = control["receipt_sha256"]
         source = row.get("source")
         if row:
             require(source in SOURCES and row["state"] == JOBS[op])

@@ -246,6 +246,28 @@ describe('Mission execution authority', () => {
     expect(component.grant).toBeUndefined();
   });
 
+  it('accepts a parent from another grant by UUID and requires a complete identifier', () => {
+    http.expectOne(grantsUrl).flush({
+      ...directory,
+      grants: [{ ...grant, status: 'approved', can_execute: true, grant_sha256: 'approval' }],
+    });
+    component.parentJob = 'invalid';
+    component.execute();
+    http.expectNone(jobsUrl);
+    const parent = '09741579-baf6-429e-90f5-08289afadbaa';
+    component.parentJob = parent;
+    component.execute();
+    const admission = http.expectOne(jobsUrl);
+    expect(admission.request.body.mission_authority).toEqual({
+      grant_id: 'grant',
+      grant_sha256: 'approval',
+      parent_job_id: parent,
+    });
+    admission.flush({ id: 'one-job' });
+    http.expectOne(grantsUrl).flush(directory);
+    expect(component.parentJob).toBe('');
+  });
+
   it('uses the approved grant digest and retries the exact server-reserved job identity', () => {
     http.expectOne(grantsUrl).flush({
       ...directory,

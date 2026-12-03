@@ -43,13 +43,18 @@ def test_replay_pins_approval_runtime_and_verifier_without_source_payloads(world
         history = read(world, m)
     events = history["events"]
     assert [e["operation"] for e in events] == ["publish", "propose", "approve", "refuse_admission", "submitted",
-                                                 "mission_reserved", "started", "succeeded"]
+                                                 "mission_reserved", "started", "fitting", "result_prepared", "succeeded"]
     assert all(e["mission_version_id"] == m["version_id"] and e["evidence"]["mission_receipt_sha256"] == m["receipt_sha256"]
                and e["evidence"]["runtime_sha256"] == m["data_binding"]["runtime_sha256"] for e in events)
     assert all(e["verifier_id"] == world.users["reviewer"].pk for e in events[2:])
     assert events[1]["details"]["alternatives_count"] == 1
     assert events[-1]["evidence"]["approval_sha256"] == approved["grant_sha256"]
     assert events[-1]["evidence"]["model_sha256"] and events[-1]["evidence"]["result_sha256"]
+    prepared, published = events[-2:]
+    assert prepared["evidence"]["prepared_result_sha256"] == published["evidence"]["result_sha256"]
+    assert prepared["evidence"]["worker_scope_sha256"] == published["evidence"]["worker_scope_sha256"]
+    assert prepared["details"]["worker_id"] == published["details"]["worker_id"]
+    assert published["details"]["parent_job_id"] is None
     assert events[-1]["details"]["findings"] == ["native_development_candidate_published"]
     output = json.dumps(history)
     for secret in (private_note, "internal expected effect", "private alternative", world.users["developer"].username,

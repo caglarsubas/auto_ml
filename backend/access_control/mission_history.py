@@ -26,6 +26,8 @@ def _sources(project_id, mission):
         | Q(operation="mission_grant", resource__decision__mission_version_id=mid)
         | Q(operation="mission_job_admission", resource__decision_context__mission_version_id=mid)
         | Q(operation="mission_history_correction", resource__mission_version_id=mid)
+        | Q(operation="mission_control", resource__mission_version_id=mid)
+        | Q(missioncontractversion__stream="control:" + mid)
     )
     enrolled_jobs = NativeJob.objects.filter(project_id=project_id, specification__mission_authority__mission_version_id=mid)
     # A damaged job may retain its enrollment after every associated job event is lost.
